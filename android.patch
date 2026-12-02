@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index d532173..a2cd006 100644
+index d532173..e77f7cb 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -12,9 +12,8 @@ base64 = "0.22.1"
@@ -9,7 +9,7 @@ index d532173..a2cd006 100644
 -discord-rich-presence = "1.1.0"
  dom_query = { version = "0.28.0", default-features = false }
 -eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
-+eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "links", "clipboard", "accesskit", "persistence", "android-native-activity"] }
++eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "links", "clipboard", "persistence", "android-native-activity"] }
  egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
  futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
  egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
