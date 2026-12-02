@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index d532173..b171ef3 100644
+index d532173..f6fc9cd 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -5,6 +5,13 @@ edition = "2024"
@@ -84,7 +84,7 @@ index d532173..b171ef3 100644
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
-@@ -101,5 +116,35 @@ panic = "unwind"
+@@ -101,5 +116,40 @@ panic = "unwind"
  [profile.dev.package."*"]
  opt-level = 2
  
@@ -103,12 +103,17 @@ index d532173..b171ef3 100644
 +build_targets = ["aarch64-linux-android"]
 +# Launcher icons are generated into `res` by the workflow from icon.png.
 +resources = "res"
++# `media.dex` (the media session's Java) is built into this folder by the workflow.
++assets = "android-assets"
 +
 +[[package.metadata.android.uses_permission]]
 +name = "android.permission.INTERNET"
 +
 +[[package.metadata.android.uses_permission]]
 +name = "android.permission.ACCESS_NETWORK_STATE"
++
++[[package.metadata.android.uses_permission]]
++name = "android.permission.POST_NOTIFICATIONS"
 +
 +[package.metadata.android.sdk]
 +min_sdk_version = 26
@@ -329,16 +334,16 @@ index 0000000..ba8c7a7
 +}
 diff --git a/src/android/layout.rs b/src/android/layout.rs
 new file mode 100644
-index 0000000..d24512d
+index 0000000..b0b88f3
 --- /dev/null
 +++ b/src/android/layout.rs
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,169 @@
 +//! Android: keep the app clear of the status bar, navigation bar and display cutout, and
 +//! scale the desktop layout down so it fits a phone's screen. Both happen in
 +//! `ui::App::raw_input_hook`, before egui lays out a frame.
 +
 +use std::sync::Mutex;
-+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
++use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 +use std::time::{Duration, Instant};
 +
 +use eframe::egui;
@@ -350,6 +355,21 @@ index 0000000..d24512d
 +static LAST_QUERY: Mutex<Option<Instant>> = Mutex::new(None);
 +/// True while the phone is held upright (the window is taller than it is wide).
 +static PORTRAIT: AtomicBool = AtomicBool::new(false);
++
++/// When the window last started a frame (milliseconds on the process clock); 0 before the first.
++static LAST_FRAME: AtomicU64 = AtomicU64::new(0);
++
++fn clock_ms() -> u64 {
++    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++    START.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
++}
++
++/// True while the window is drawing frames. In the background (or with the screen off)
++/// Android takes the surface away and the player's own logic stops with it.
++pub fn drawing() -> bool {
++    let last = LAST_FRAME.load(Relaxed);
++    last != 0 && clock_ms().saturating_sub(last) < 1500
++}
 +
 +/// The smallest window height the desktop layout is designed for, in dp.
 +const DESIGN_HEIGHT: f32 = 480.0;
@@ -452,6 +472,7 @@ index 0000000..d24512d
 +}
 +
 +pub fn apply(ctx: &egui::Context, raw: &mut egui::RawInput) {
++    LAST_FRAME.store(clock_ms(), Relaxed);
 +    let Some(full) = raw.screen_rect else { return };
 +    {
 +        let mut last = LAST_QUERY.lock().unwrap();
@@ -488,10 +509,10 @@ index 0000000..d24512d
 +}
 diff --git a/src/android/login.rs b/src/android/login.rs
 new file mode 100644
-index 0000000..e035a01
+index 0000000..39e7ded
 --- /dev/null
 +++ b/src/android/login.rs
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,236 @@
 +//! Android sign-in: a real WebView laid over the app (made through JNI, on the Java main
 +//! thread), with the session cookies read back from Android's `CookieManager` once the flow
 +//! has signed in. Back closes it (see `dismiss`).
@@ -516,7 +537,7 @@ index 0000000..e035a01
 +impl Site {
 +    fn start(self) -> &'static str {
 +        match self {
-+            Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F",
++            Site::Google => "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F",
 +            Site::Spotify => "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
 +        }
 +    }
@@ -548,10 +569,6 @@ index 0000000..e035a01
 +/// Command-line flags of the desktop child process; unused on Android.
 +pub const FLAG: &str = "--login";
 +pub const SPOTIFY_FLAG: &str = "--login-spotify";
-+
-+/// A plain Chrome user agent: Google refuses to sign in inside a page that says it is an
-+/// embedded WebView (the `; wv` in the default one).
-+const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 +
 +/// The sign-in view while it is on screen: the frame laid over the app, and the WebView in it.
 +static OPEN: Mutex<Option<(GlobalRef, GlobalRef)>> = Mutex::new(None);
@@ -595,8 +612,11 @@ index 0000000..e035a01
 +    let settings = env.call_method(&webview, "getSettings", "()Landroid/webkit/WebSettings;", &[])?.l()?;
 +    env.call_method(&settings, "setJavaScriptEnabled", "(Z)V", &[JValue::Bool(1)])?;
 +    env.call_method(&settings, "setDomStorageEnabled", "(Z)V", &[JValue::Bool(1)])?;
-+    let ua = env.new_string(USER_AGENT)?;
-+    env.call_method(&settings, "setUserAgentString", "(Ljava/lang/String;)V", &[JValue::Object(&ua)])?;
++    // The WebView's own user agent stays: a made-up Chrome one disagrees with the browser
++    // hints the page also reads, and Google's sign-in then spins forever.
++    env.call_method(&settings, "setSupportZoom", "(Z)V", &[JValue::Bool(1)])?;
++    env.call_method(&settings, "setBuiltInZoomControls", "(Z)V", &[JValue::Bool(1)])?;
++    env.call_method(&settings, "setDisplayZoomControls", "(Z)V", &[JValue::Bool(0)])?;
 +    let cookies = env.call_static_method("android/webkit/CookieManager", "getInstance", "()Landroid/webkit/CookieManager;", &[])?.l()?;
 +    env.call_method(&cookies, "setAcceptCookie", "(Z)V", &[JValue::Bool(1)])?;
 +    env.call_method(&cookies, "setAcceptThirdPartyCookies", "(Landroid/webkit/WebView;Z)V", &[JValue::Object(&webview), JValue::Bool(1)])?;
@@ -731,14 +751,26 @@ index 0000000..e035a01
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
-index 0000000..51eb77c
+index 0000000..dde5057
 --- /dev/null
 +++ b/src/android/media.rs
-@@ -0,0 +1,31 @@
-+//! Android stub: the system media notification arrives in stage 4. Until then there are
-+//! no media-button events and `Media::new` reports "unavailable".
+@@ -0,0 +1,219 @@
++//! Android media session: makes Seven a music app to the system, so playing in the
++//! background shows the media card (notification shade, lock screen, the phone's dynamic
++//! bar) with the title, artist, cover and the play / pause / previous / next buttons.
++//!
++//! The session itself is a few lines of Java (`MediaBridge`, built into `media.dex` by the
++//! workflow and shipped in the APK's assets). It is loaded at run time with an
++//! `InMemoryDexClassLoader` and driven through JNI; the buttons it receives are queued on
++//! the Java side and polled here.
++
++use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
++use std::sync::{Mutex, OnceLock};
++use std::time::{Duration, Instant};
 +
 +use crossbeam_channel::Sender;
++use jni::JNIEnv;
++use jni::objects::{GlobalRef, JObject, JValue};
 +
 +/// The remote-control commands the player understands (same names as the desktop ones).
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -751,20 +783,196 @@ index 0000000..51eb77c
 +    Previous,
 +}
 +
-+pub struct Media;
++/// The Java `MediaBridge` object, once it has been made on the Java main thread.
++static BRIDGE: Mutex<Option<GlobalRef>> = Mutex::new(None);
++/// The player's audio engine, so Play and Pause still work while the app has no window drawing.
++static AUDIO: OnceLock<crate::audio::AudioHandle> = OnceLock::new();
++static POLLING: AtomicBool = AtomicBool::new(false);
++
++pub fn set_audio(audio: crate::audio::AudioHandle) {
++    let _ = AUDIO.set(audio);
++}
++
++fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
++    let (vm, _) = crate::layout::raw();
++    if vm == 0 {
++        return Err("the activity is not ready".to_owned());
++    }
++    // SAFETY: the pointer comes from the running activity and stays valid for the process.
++    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
++    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
++    match f(&mut env) {
++        Ok(v) => Ok(v),
++        Err(e) => {
++            let _ = env.exception_clear();
++            Err(e.to_string())
++        }
++    }
++}
++
++/// The bytes of an APK asset, as a Java `byte[]`.
++fn read_asset<'a>(env: &mut JNIEnv<'a>, activity: &JObject, name: &str) -> jni::errors::Result<JObject<'a>> {
++    let assets = env.call_method(activity, "getAssets", "()Landroid/content/res/AssetManager;", &[])?.l()?;
++    let name = env.new_string(name)?;
++    let stream = env.call_method(&assets, "open", "(Ljava/lang/String;)Ljava/io/InputStream;", &[JValue::Object(&name)])?.l()?;
++    let len = env.call_method(&stream, "available", "()I", &[])?.i()?;
++    let bytes: JObject = env.new_byte_array(len)?.into();
++    let mut at = 0;
++    while at < len {
++        let n = env.call_method(&stream, "read", "([BII)I", &[JValue::Object(&bytes), JValue::Int(at), JValue::Int(len - at)])?.i()?;
++        if n <= 0 {
++            break;
++        }
++        at += n;
++    }
++    env.call_method(&stream, "close", "()V", &[])?;
++    Ok(bytes)
++}
++
++/// On the Java main thread: load `MediaBridge` from the asset and start its session.
++fn create(env: &mut JNIEnv) -> jni::errors::Result<GlobalRef> {
++    let (_, activity) = crate::layout::raw();
++    // SAFETY: the activity pointer stays valid for the process.
++    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
++    let dex = read_asset(env, &activity, "media.dex")?;
++    let buffer = env.call_static_method("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", &[JValue::Object(&dex)])?.l()?;
++    let parent = env.call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
++    let loader = env.new_object(
++        "dalvik/system/InMemoryDexClassLoader",
++        "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
++        &[JValue::Object(&buffer), JValue::Object(&parent)],
++    )?;
++    let name = env.new_string("my.sevenboy.seven.MediaBridge")?;
++    let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
++    let bridge = env.call_method(&class, "newInstance", "()Ljava/lang/Object;", &[])?.l()?;
++    env.call_method(&bridge, "init", "(Landroid/app/Activity;)V", &[JValue::Object(&activity)])?;
++    env.new_global_ref(&bridge)
++}
++
++/// Run `f` on the bridge, if it is up.
++fn bridge<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> Option<T> {
++    let held = BRIDGE.lock().unwrap().clone()?;
++    match with_env(|env| f(env, held.as_obj())) {
++        Ok(v) => Some(v),
++        Err(e) => {
++            log::debug!("media bridge: {e}");
++            None
++        }
++    }
++}
++
++fn push_state(playing: bool, pos_secs: f32) {
++    bridge(|env, b| {
++        env.call_method(b, "state", "(ZJ)V", &[JValue::Bool(playing as u8), JValue::Long((pos_secs.max(0.0) * 1000.0) as i64)])?;
++        Ok(())
++    });
++}
++
++/// Poll the buttons pressed on the system media card and hand them to the player.
++fn poll_loop(tx: Sender<MediaControlEvent>, wake: impl Fn() + Send + 'static) {
++    loop {
++        std::thread::sleep(Duration::from_millis(150));
++        let code = bridge(|env, b| Ok(env.call_method(b, "poll", "()I", &[])?.i()?)).unwrap_or(0);
++        let ev = match code {
++            1 => MediaControlEvent::Play,
++            2 => MediaControlEvent::Pause,
++            3 => MediaControlEvent::Next,
++            4 => MediaControlEvent::Previous,
++            5 => MediaControlEvent::Stop,
++            _ => continue,
++        };
++        // With no window being drawn (the app is in the background, the screen is off) the
++        // player's own logic does not run, so Play and Pause go straight to the audio engine;
++        // the event is still queued and is a no-op when the window comes back.
++        if !crate::layout::drawing()
++            && let Some(audio) = AUDIO.get()
++        {
++            match ev {
++                MediaControlEvent::Play => {
++                    audio.send(crate::audio::AudioCmd::Resume);
++                    push_state(true, audio.status.position().as_secs_f32());
++                }
++                MediaControlEvent::Pause | MediaControlEvent::Stop => {
++                    audio.send(crate::audio::AudioCmd::Pause);
++                    push_state(false, audio.status.position().as_secs_f32());
++                }
++                _ => {}
++            }
++        }
++        let _ = tx.send(ev);
++        wake();
++    }
++}
++
++pub struct Media {
++    /// The play state last reported.
++    playing: Option<bool>,
++    /// The latest playback position, in seconds.
++    pos: f32,
++    /// The position and time of the last state sent: Android moves the bar on by itself.
++    sent: Option<(f32, Instant)>,
++}
 +
 +impl Media {
 +    pub fn new(
 +        _hwnd: Option<*mut std::ffi::c_void>,
-+        _tx: Sender<MediaControlEvent>,
-+        _wake: impl Fn() + Send + Sync + 'static,
++        tx: Sender<MediaControlEvent>,
++        wake: impl Fn() + Send + Sync + 'static,
 +    ) -> Option<Self> {
-+        None
++        let app = crate::layout::app()?;
++        // The session's callbacks run on the thread that made it: the Java main thread.
++        app.run_on_java_main_thread(Box::new(|| match with_env(create) {
++            Ok(made) => *BRIDGE.lock().unwrap() = Some(made),
++            Err(e) => log::warn!("media session unavailable: {e}"),
++        }));
++        if !POLLING.swap(true, Relaxed) {
++            let _ = std::thread::Builder::new().name("media-buttons".into()).spawn(move || poll_loop(tx, wake));
++        }
++        Some(Self { playing: None, pos: 0.0, sent: None })
 +    }
 +
-+    pub fn set_track(&mut self, _title: &str, _artist: &str, _album: Option<&str>, _cover: Option<&str>, _secs: Option<u32>) {}
++    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
++        let art = cover.and_then(|c| c.strip_prefix("file://")).unwrap_or("").to_owned();
++        let (title, artist, album) = (title.to_owned(), artist.to_owned(), album.unwrap_or("").to_owned());
++        let duration = secs.map_or(0, |s| s as i64 * 1000);
++        bridge(|env, b| {
++            let (t, a, al, p) = (env.new_string(&title)?, env.new_string(&artist)?, env.new_string(&album)?, env.new_string(&art)?);
++            env.call_method(
++                b,
++                "track",
++                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
++                &[JValue::Object(&t), JValue::Object(&a), JValue::Object(&al), JValue::Object(&p), JValue::Long(duration)],
++            )?;
++            Ok(())
++        });
++    }
 +
-+    pub fn set_playing(&mut self, _playing: bool) {}
++    fn push(&mut self) {
++        push_state(self.playing.unwrap_or(false), self.pos);
++        self.sent = Some((self.pos, Instant::now()));
++    }
++
++    /// Called every frame with the player's state.
++    pub fn set_playing(&mut self, playing: bool) {
++        if self.playing == Some(playing) {
++            return;
++        }
++        self.playing = Some(playing);
++        self.push();
++    }
++
++    /// Called every frame with the playback position; a state is sent only when it has
++    /// jumped (a seek, a new song), since Android moves the bar along by itself.
++    pub fn set_position(&mut self, secs: f32) {
++        self.pos = secs;
++        let Some((at, when)) = self.sent else {
++            return self.push();
++        };
++        let expected = if self.playing == Some(true) { at + when.elapsed().as_secs_f32() } else { at };
++        if (secs - expected).abs() > 1.5 {
++            self.push();
++        }
++    }
 +}
 diff --git a/src/android/tray.rs b/src/android/tray.rs
 new file mode 100644
@@ -842,7 +1050,7 @@ index 7ad06c7..96f8b7e 100644
              ctx.request_repaint();
          }
 diff --git a/src/main.rs b/src/main.rs
-index 01ae921..23e3404 100644
+index 01ae921..9560c78 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,5 +1,11 @@
@@ -955,7 +1163,16 @@ index 01ae921..23e3404 100644
          #[cfg(target_os = "linux")]
          event_loop_builder: if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
              && std::env::var_os("BITCHORD_NATIVE_WAYLAND").is_none()
-@@ -445,12 +499,22 @@ fn data_dir() -> std::path::PathBuf {
+@@ -214,6 +268,8 @@ fn main() -> eframe::Result {
+ 
+         let (audio_tx, audio_rx) = unbounded();
+         let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
++        #[cfg(target_os = "android")]
++        media::set_audio(audio.clone());
+ 
+         let data_dir = data_dir();
+         let (resp_tx, resp_rx) = unbounded();
+@@ -445,12 +501,22 @@ fn data_dir() -> std::path::PathBuf {
      if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
          return d.into();
      }
@@ -1004,7 +1221,7 @@ index 06f1549..785d4a2 100644
                  *slot.lock().unwrap() = Some(files);
                  ctx.request_repaint();
 diff --git a/src/ui/fx.rs b/src/ui/fx.rs
-index d9787e6..36c458d 100644
+index d9787e6..3dfcb78 100644
 --- a/src/ui/fx.rs
 +++ b/src/ui/fx.rs
 @@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
@@ -1016,7 +1233,7 @@ index d9787e6..36c458d 100644
          let Ok(img) = image::open(&file) else { return };
          let side = img.width().min(img.height());
          if side == 0 {
-@@ -552,8 +552,11 @@ fn scrim(ui: &Ui, inner: Rect, ground: Color32, strength: f32) {
+@@ -552,8 +552,13 @@ fn scrim(ui: &Ui, inner: Rect, ground: Color32, strength: f32) {
          return;
      }
      let left = inner.left() - 32.0;
@@ -1026,7 +1243,9 @@ index d9787e6..36c458d 100644
 +    // scrolls under it never shows above the fade's edge.
 +    let bar = crate::layout::inset_pts(ui.ctx())[1];
 +    let r = Rect::from_min_max(pos2(left, inner.top() - bar), pos2(inner.right() + 24.0, inner.top() + 84.0));
-+    shell::vgradient(&ui.painter().with_clip_rect(r), r, theme::with_alpha(ground, strength), Color32::TRANSPARENT);
++    // The layer's own painter: a ui's painter is clipped to the page (below the status bar),
++    // which is what cut the fade off under the bar instead of letting it reach the top edge.
++    shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(r), r, theme::with_alpha(ground, strength), Color32::TRANSPARENT);
  }
  
  /// Called by a playlist or album with its title, for the pinned head below.
@@ -1197,7 +1416,7 @@ index 8425182..616e1e4 100644
                  None => Ok(None),
                  Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index b5aeb32..cbc1417 100644
+index b5aeb32..8456a06 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -44,7 +44,7 @@ use std::time::Duration;
@@ -1244,7 +1463,15 @@ index b5aeb32..cbc1417 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2553,7 +2572,9 @@ impl eframe::App for App {
+@@ -2327,6 +2346,7 @@ impl App {
+         // System media controls and taskbar buttons follow the player however it changed.
+         let playing = self.playing() || self.buffering;
+         if let Some(m) = &mut self.media {
++            m.set_position(self.audio.status.position().as_secs_f32());
+             m.set_playing(playing);
+         }
+         self.request_lyric_extras();
+@@ -2553,7 +2573,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -1255,7 +1482,7 @@ index b5aeb32..cbc1417 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // The mini player, or nothing but the background while the window changes size.
          let layout = self.mini.layout(&ctx);
-@@ -2561,7 +2582,7 @@ impl eframe::App for App {
+@@ -2561,7 +2583,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -1264,7 +1491,7 @@ index b5aeb32..cbc1417 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2572,7 +2593,7 @@ impl eframe::App for App {
+@@ -2572,7 +2594,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -1273,7 +1500,7 @@ index b5aeb32..cbc1417 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2591,6 +2612,13 @@ impl eframe::App for App {
+@@ -2591,6 +2613,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -1287,7 +1514,7 @@ index b5aeb32..cbc1417 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2615,13 +2643,15 @@ impl eframe::App for App {
+@@ -2615,13 +2644,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -1307,7 +1534,7 @@ index b5aeb32..cbc1417 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2632,6 +2662,7 @@ impl eframe::App for App {
+@@ -2632,6 +2663,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -1315,7 +1542,7 @@ index b5aeb32..cbc1417 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2646,7 +2677,11 @@ impl eframe::App for App {
+@@ -2646,7 +2678,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -1328,7 +1555,7 @@ index b5aeb32..cbc1417 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2696,6 +2731,20 @@ impl eframe::App for App {
+@@ -2696,6 +2732,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -1797,11 +2024,165 @@ index 0000000..5111ac9
 +        };
 +    }
 +}
+diff --git a/src/ui/onboarding.rs b/src/ui/onboarding.rs
+index 88cccbd..1b2ba93 100644
+--- a/src/ui/onboarding.rs
++++ b/src/ui/onboarding.rs
+@@ -29,7 +29,7 @@ pub struct State {
+ const TERMS: &[&str] = &[
+     "Seven is a free, open-source music app made by the community. It is a third-party app: it is not made by, affiliated with or endorsed by YouTube, YouTube Music, Spotify, Google or any other service it can connect to. Everything you play comes from those services, and it belongs to its owners.",
+     "You are responsible for how you use Seven. Please follow the terms of every service you connect and the laws where you live. Only listen to what you are allowed to listen to, and only sign in to accounts that are yours.",
+-    "Seven keeps its settings, the playlists you save in the app, your listening history and your profile photo on your own computer. Sign-in cookies stay on this device, and your passwords are never seen by Seven. The app talks to the services you use, and to GitHub to look for updates.",
++    "Seven keeps its settings, the playlists you save in the app, your listening history and your profile photo on your own device. Sign-in cookies stay on this device, and your passwords are never seen by Seven. The app talks to the services you use, and to GitHub to look for updates.",
+     "Seven is provided as it is, without any warranty. It can stop working when a service changes, and the people who make it are not liable for any loss that comes from using it.",
+     "Seven is licensed under the GNU GPL-3.0: you are free to use, study, change and share it under that license.",
+     "By using Seven, you agree to all of this.",
+@@ -58,13 +58,19 @@ pub fn show(app: &mut App, ctx: &egui::Context, now: f64) {
+         let (rect, _scrim) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+         ui.painter().rect_filled(rect, 0.0, theme::shade(0.55));
+         // A dialog, on the large side, and never bigger than the window.
+-        let card = Rect::from_center_size(rect.center() + vec2(0.0, 10.0), vec2((rect.width() - 48.0).min(860.0), (rect.height() - 110.0).min(640.0)).max(vec2(280.0, 320.0)));
++        // On a phone the card takes nearly the whole window; on a wide one it stays a dialog.
++        let phone = rect.width() < 560.0;
++        let card = if phone {
++            Rect::from_center_size(rect.center(), vec2(rect.width() - 32.0, (rect.height() - 56.0).min(620.0)).max(vec2(260.0, 300.0)))
++        } else {
++            Rect::from_center_size(rect.center() + vec2(0.0, 10.0), vec2((rect.width() - 48.0).min(860.0), (rect.height() - 110.0).min(640.0)).max(vec2(280.0, 320.0)))
++        };
+         // The same card as every other dialog (`notes::surface`): the same grey, the same
+         // soft shadow, corners and thin outline.
+         ui.painter().add(egui::epaint::Shadow { offset: [0, 24], blur: 70, spread: 0, color: theme::shade(0.55) }.as_shape(card, 16.0));
+         ui.painter().rect_filled(card, 16.0, Color32::from_gray(28));
+         ui.painter().rect_stroke(card, 16.0, egui::Stroke::new(1.0, Color32::from_gray(44)), egui::StrokeKind::Inside);
+-        let col = card.shrink2(vec2(48.0, 40.0));
++        let col = if phone { card.shrink2(vec2(24.0, 28.0)) } else { card.shrink2(vec2(48.0, 40.0)) };
+         let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(col).layout(egui::Layout::top_down(egui::Align::Min)));
+         cu.set_clip_rect(card.shrink(1.0));
+         cu.multiply_opacity(k);
+@@ -109,31 +115,39 @@ fn welcome(ui: &mut Ui, col: Rect, now: f64) {
+     // The three lines at the foot of the card, and above them the logo, "Welcome to" and
+     // "Seven", stacked with real gaps and centred in the room that is left. Each is placed
+     // from the measured height of the one above, so they can no longer run into each other.
+-    let hello = ui.painter().layout_no_wrap("Welcome to".to_owned(), theme::semibold(24.0), theme::text_dim());
+-    let name = ui.painter().layout_no_wrap("Seven".to_owned(), theme::bold(92.0), theme::text());
++    // Sizes follow the column: the big word shrinks until it fits, so it never runs off a
++    // narrow phone card.
++    let narrow = col.width() < 420.0;
++    let hello = ui.painter().layout_no_wrap("Welcome to".to_owned(), theme::semibold(if narrow { 20.0 } else { 24.0 }), theme::text_dim());
++    let mut name = ui.painter().layout_no_wrap("Seven".to_owned(), theme::bold(92.0), theme::text());
++    if name.size().x > col.width() - 8.0 || narrow {
++        let fit = ((col.width() - 8.0) / name.size().x).min(if narrow { 0.62 } else { 1.0 });
++        name = ui.painter().layout_no_wrap("Seven".to_owned(), theme::bold(92.0 * fit), theme::text());
++    }
+     let foot = col.bottom() - 52.0 - 36.0;
+     let room = (foot - col.top()).max(0.0);
+     let (gap_mark, gap_words) = (26.0, 4.0);
+     let words = hello.size().y + gap_words + name.size().y;
+-    let size = (room - words - gap_mark - 16.0).clamp(56.0, 140.0);
++    let size = (room - words - gap_mark - 16.0).clamp(48.0, if narrow { 84.0 } else { 140.0 });
+     let total = size + gap_mark + words;
+     let top = col.top() + ((room - total) * 0.5).max(0.0);
+     super::shell::mark(ui, Rect::from_min_size(pos2(col.left(), top), vec2(size, size)), Color32::from_white_alpha(235));
+     let y = top + size + gap_mark;
+     ui.painter().galley(pos2(col.left() + 2.0, y), hello.clone(), theme::text_dim());
+     // The big word has some air above its letters of its own, so it sits a little closer.
+-    ui.painter().galley(pos2(col.left() - 3.0, y + hello.size().y + gap_words - 10.0), name, theme::text());
+-    ui.painter().text(pos2(col.left(), col.bottom() - 52.0), Align2::LEFT_BOTTOM, "Let's start listening!", theme::bold(26.0), theme::text());
++    let lift = if narrow { 6.0 } else { 10.0 };
++    ui.painter().galley(pos2(col.left() - 2.0, y + hello.size().y + gap_words - lift), name, theme::text());
++    ui.painter().text(pos2(col.left(), col.bottom() - 52.0), Align2::LEFT_BOTTOM, "Let's start listening!", theme::bold(if narrow { 22.0 } else { 26.0 }), theme::text());
+     // The hint breathes, so it reads as something to press.
+     let a = 0.55 + 0.25 * ((now * 2.4).sin() as f32);
+-    ui.painter().text(pos2(col.left(), col.bottom() - 26.0), Align2::LEFT_BOTTOM, "Click anywhere to continue", theme::regular(14.0), theme::with_alpha(theme::text_dim(), a));
++    ui.painter().text(pos2(col.left(), col.bottom() - 26.0), Align2::LEFT_BOTTOM, "Tap anywhere to continue", theme::regular(14.0), theme::with_alpha(theme::text_dim(), a));
+     ui.ctx().request_repaint();
+ }
+ 
+ /// The terms and the box that agrees to them. True when it is time for the next step.
+ fn terms(ui: &mut Ui) -> bool {
+     ui.add_space(8.0);
+-    ui.label(RichText::new("Terms of Use").font(theme::bold(32.0)).color(theme::text()));
++    ui.label(RichText::new("Terms of Use").font(theme::bold(if ui.available_width() < 420.0 { 26.0 } else { 32.0 })).color(theme::text()));
+     ui.add_space(4.0);
+     ui.label(RichText::new("Updated Nov 29, 2026").font(theme::regular(13.0)).color(theme::text_faint()));
+     ui.add_space(14.0);
+@@ -181,7 +195,7 @@ fn import(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) -> bool {
+     let importing = app.onboard.as_ref().is_some_and(|s| s.importing);
+     if !importing {
+         ui.add_space(8.0);
+-        ui.label(RichText::new("Bring your music with you").font(theme::bold(32.0)).color(theme::text()));
++        ui.label(RichText::new("Bring your music with you").font(theme::bold(if ui.available_width() < 420.0 { 26.0 } else { 32.0 })).color(theme::text()));
+         ui.add_space(10.0);
+         ui.label(RichText::new("Do you want to import your playlists from Spotify? Public playlists need no Spotify account: paste the link. You don't need a YouTube Music account either: without one, the playlists are saved in the app, and you can send them to your account later.").font(theme::regular(15.0)).color(theme::text_dim()));
+         ui.add_space(22.0);
+@@ -219,14 +233,15 @@ fn import(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) -> bool {
+ /// The name Home greets, and the photo. True when the flow is over.
+ fn profile(app: &mut App, ui: &mut Ui) -> bool {
+     ui.add_space(8.0);
+-    ui.label(RichText::new("Make it yours").font(theme::bold(32.0)).color(theme::text()));
++    ui.label(RichText::new("Make it yours").font(theme::bold(if ui.available_width() < 420.0 { 26.0 } else { 32.0 })).color(theme::text()));
+     ui.add_space(8.0);
+     ui.label(RichText::new("Pick a photo and the name Seven greets you with. You can change both later in Settings.").font(theme::regular(15.0)).color(theme::text_dim()));
+     ui.add_space(24.0);
+-    let (disc, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
++    let disc_side = if ui.available_width() < 420.0 { 88.0 } else { 112.0 };
++    let (disc, _) = ui.allocate_exact_size(vec2(disc_side, disc_side), Sense::hover());
+     super::fx::avatar(app, ui, disc);
+     ui.add_space(16.0);
+-    ui.horizontal(|ui| {
++    ui.horizontal_wrapped(|ui| {
+         if widgets::pill(ui, "Choose photo", Some(icon::UPLOAD), false).clicked() {
+             super::fx::pick_photo(app.backend.data_dir());
+         }
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index 0f48cdb..dfd39d3 100644
+index 0f48cdb..f214953 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
-@@ -28,6 +28,11 @@ fn feed_columns(width: f32, shape: Shape) -> usize {
+@@ -17,6 +17,43 @@ const SONGS_SEARCH: &str = "library:songs";
+ /// The album and playlist page's sleeve, measured from Apple Music's iPad page.
+ const COVER: f32 = 300.0;
+ 
++/// The sleeve's side on a collection page: Apple's 300 on a wide window, and on the phone
++/// most of the screen's width but never more than 260.
++fn cover_side(ui: &Ui) -> f32 {
++    if crate::layout::portrait() {
++        (ui.available_width() * 0.74).clamp(140.0, 260.0)
++    } else {
++        COVER
++    }
++}
++
++/// The room for a collection page's sleeve: beside the text on a wide window, and centred
++/// above it on the phone (the title below then has the whole width instead of a sliver).
++fn cover_slot(ui: &mut Ui) -> Rect {
++    let side = cover_side(ui);
++    if crate::layout::portrait() {
++        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
++        Rect::from_center_size(row.center(), Vec2::splat(side))
++    } else {
++        ui.allocate_exact_size(Vec2::splat(side), Sense::hover()).0
++    }
++}
++
++/// A collection page's header: the sleeve and the text side by side on a wide window, one
++/// above the other on the phone.
++fn header_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
++    if crate::layout::portrait() {
++        ui.vertical(add).inner
++    } else {
++        ui.horizontal_top(add).inner
++    }
++}
++
++/// The title's size, the gap above it and the gap between the sleeve and the text.
++fn header_metrics(wide_gap_above: f32) -> (f32, f32, f32) {
++    if crate::layout::portrait() { (28.0, 16.0, 0.0) } else { (42.0, wide_gap_above, 32.0) }
++}
++
+ /// How many tiles Apple fits across a feed row at this content width. The site
+ /// measures from its own viewport, which includes the navigation column this page
+ /// already sits past.
+@@ -28,6 +65,11 @@ fn feed_columns(width: f32, shape: Shape) -> usize {
  /// own narrow width below its breakpoint.
  fn feed_tile(ui: &Ui, shape: Shape) -> f32 {
      let width = ui.available_width();
@@ -1813,7 +2194,7 @@ index 0f48cdb..dfd39d3 100644
      let min = shape.min_width();
      if width < 1024.0 {
          return min;
-@@ -118,7 +123,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -118,7 +160,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
          // The panel reaches the window's side so egui's own bar sits flush with it; the
          // content keeps its measured right edge instead of following the panel.
          // Settings runs on to the portrait's right edge (the portrait sits 28 px in).
@@ -1822,7 +2203,7 @@ index 0f48cdb..dfd39d3 100644
          ui.set_max_width((ui.available_width() - right_gap).max(0.0));
          ui.add_space(18.0 * (1.0 - t));
          // The sidebar's other entries, for the pages the Library tab owns.
-@@ -141,7 +146,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -141,7 +183,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
              Page::Transfer => super::transfer::page(app, ui, now),
          }
          // Room to scroll the last rows clear of the player's frosted strip.
@@ -1831,7 +2212,7 @@ index 0f48cdb..dfd39d3 100644
      });
      // What stays at the top as the page scrolls (Home's mark turning into its name, a
      // playlist's title).
-@@ -851,17 +856,24 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+@@ -851,17 +893,24 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
  // ------------------------------------------------------------------ home
  
  fn home(app: &mut App, ui: &mut Ui, now: f64) {
@@ -1861,7 +2242,57 @@ index 0f48cdb..dfd39d3 100644
      // Apple's Home has no banner: its lead shelf is a run of portrait tiles, and every
      // shelf after it takes the shape its own cards ask for.
      let rows = Rows::new(app, now);
-@@ -1798,7 +1810,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1636,7 +1685,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+     if app.opened(id).is_none() {
+         // The wash of the page just left stays up while this one loads.
+         page_wash(app, ui, id);
+-        placeholder(app, ui, now, 1, COVER);
++        placeholder(app, ui, now, 1, cover_side(ui));
+         return;
+     }
+     let rows = Rows::new(app, now);
+@@ -1673,13 +1722,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+     let mut start_select = false;
+     let mut stop_select = false;
+     ui.add_space(18.0);
+-    ui.horizontal_top(|ui| {
+-        let (img, _) = ui.allocate_exact_size(Vec2::splat(COVER), Sense::hover());
++    header_row(ui, |ui| {
++        let img = cover_slot(ui);
+         widgets::ambient_shadow(ui, img, theme::card_radius() + 2.0, 42.0, theme::with_alpha(accent, 0.35));
+         widgets::soft_shadow(ui, img, 10.0, 40.0, 0.5);
+         if id == super::LIKED_MUSIC {
+             ui.painter().rect_filled(img, theme::card_radius() + 2.0, Color32::from_rgb(245, 245, 247));
+-            glyphs::draw(ui, img.center(), COVER * 0.58, glyphs::STAR_FILLED, Color32::from_rgb(227, 62, 75));
++            glyphs::draw(ui, img.center(), img.width() * 0.58, glyphs::STAR_FILLED, Color32::from_rgb(227, 62, 75));
+         } else {
+             // The last page's cover stays up until this one's has arrived, then dissolves into
+             // it: a bare placeholder for a frame or two read as a flash between playlists.
+@@ -1688,11 +1737,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+         if let Some(s) = &sprite {
+             widgets::paint_motion(ui, img, theme::card_radius() + 2.0, s);
+         }
+-        ui.add_space(32.0);
++        let (title_size, above, gap) = header_metrics(if is_album { 30.0 } else { 72.0 });
++        ui.add_space(gap);
+         ui.vertical(|ui| {
+             ui.set_max_width(ui.available_width().min(760.0));
+             // Apple sets the name over the cover's lower half with no kind eyebrow above it.
+-            ui.add_space(if is_album { 30.0 } else { 72.0 });
++            ui.add_space(above);
+             // A logo the listener dropped on this release takes the name's place.
+             let logo = crate::album_logo::has_logo(app.backend.data_dir(), id);
+             if logo {
+@@ -1700,7 +1750,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+                 let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
+                 ui.add(egui::Image::new(&uri).max_height(64.0).max_width(ui.available_width().min(380.0)).fit_to_original_size(1.0));
+             } else {
+-                ui.label(RichText::new(if id == super::LIKED_MUSIC { "Favourite Songs" } else { &c.title }).font(theme::bold(42.0)).color(theme::text()));
++                ui.label(RichText::new(if id == super::LIKED_MUSIC { "Favourite Songs" } else { &c.title }).font(theme::bold(title_size)).color(theme::text()));
+             }
+             ui.add_space(4.0);
+             if id != super::LIKED_MUSIC {
+@@ -1798,7 +1848,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                          let data_dir = app.backend.data_dir().to_owned();
                          let target_id = id.to_owned();
                          std::thread::spawn(move || {
@@ -1870,7 +2301,94 @@ index 0f48cdb..dfd39d3 100644
                                  .set_title("Select PNG Title Logo")
                                  .add_filter("PNG Image", &["png"])
                                  .pick_file()
-@@ -4832,26 +4844,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -1894,7 +1944,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
+ /// has it.
+ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
+     let Some(c) = app.apple_collections.get(url).cloned() else {
+-        placeholder(app, ui, now, 1, COVER);
++        placeholder(app, ui, now, 1, cover_side(ui));
+         return;
+     };
+     let is_album = c.kind == crate::model::AppleKind::Album;
+@@ -1906,19 +1956,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
+     let sprite: Option<widgets::MotionSprite> = None;
+     let target = Target::Apple { kind: c.kind, id: String::new(), url: url.to_owned(), title: c.title.clone(), artist: c.author.clone() };
+     ui.add_space(18.0);
+-    ui.horizontal_top(|ui| {
+-        let (img, _) = ui.allocate_exact_size(Vec2::splat(COVER), Sense::hover());
++    header_row(ui, |ui| {
++        let img = cover_slot(ui);
+         widgets::soft_shadow(ui, img, 10.0, 40.0, 0.5);
+         let art = c.art.clone().map(|u| vec![Thumb { url: u, width: 800, height: 800 }]).unwrap_or_default();
+         paint_cover(ui, img, &art, theme::card_radius() + 2.0, 1.0);
+         if let Some(s) = &sprite {
+             widgets::paint_motion(ui, img, theme::card_radius() + 2.0, s);
+         }
+-        ui.add_space(32.0);
++        let (title_size, above, gap) = header_metrics(18.0);
++        ui.add_space(gap);
+         ui.vertical(|ui| {
+             ui.set_max_width(ui.available_width().min(760.0));
+-            ui.add_space(18.0);
+-            ui.label(RichText::new(&c.title).font(theme::bold(42.0)).color(theme::text()));
++            ui.add_space(above);
++            ui.label(RichText::new(&c.title).font(theme::bold(title_size)).color(theme::text()));
+             if !c.author.is_empty() {
+                 ui.add_space(6.0);
+                 ui.label(RichText::new(&c.author).font(theme::regular(17.0)).color(theme::text_dim()));
+@@ -2472,16 +2523,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
+         ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
+         return;
+     }
+-    let tile = feed_tile(ui, shape);
+-    let cols = (((ui.available_width() + 20.0) / (tile + 20.0)).floor() as usize).clamp(1, 8);
++    // The phone: two even columns (one for videos) that fill the width, with a short gap.
++    let phone = crate::layout::portrait();
++    let gap = if phone { 14.0 } else { 20.0 };
++    let (tile, cols) = if phone {
++        let cols = if matches!(shape, Shape::Wide) { 1 } else { 2 };
++        (((ui.available_width() - gap * (cols - 1) as f32) / cols as f32).floor().max(100.0), cols)
++    } else {
++        let tile = feed_tile(ui, shape);
++        (tile, (((ui.available_width() + 20.0) / (tile + 20.0)).floor() as usize).clamp(1, 8))
++    };
+     for chunk in cards.chunks(cols) {
+         ui.horizontal_top(|ui| {
+-            ui.spacing_mut().item_spacing = vec2(20.0, 0.0);
++            ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+             for c in chunk {
+                 card_shape(ui, c, tile, shape, false, acts, None);
+             }
+         });
+-        ui.add_space(20.0);
++        ui.add_space(gap);
+     }
+ }
+ 
+@@ -2874,16 +2933,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+     let mut delete = false;
+     let acts = &mut app.actions;
+     ui.add_space(18.0);
+-    ui.horizontal_top(|ui| {
+-        let (img, _) = ui.allocate_exact_size(Vec2::splat(COVER), Sense::hover());
++    header_row(ui, |ui| {
++        let img = cover_slot(ui);
+         widgets::ambient_shadow(ui, img, theme::card_radius() + 2.0, 42.0, theme::with_alpha(accent, 0.35));
+         widgets::soft_shadow(ui, img, 10.0, 40.0, 0.5);
+         paint_cover(ui, img, &thumbs, theme::card_radius() + 2.0, 1.0);
+-        ui.add_space(32.0);
++        let (title_size, above, gap) = header_metrics(72.0);
++        ui.add_space(gap);
+         ui.vertical(|ui| {
+             ui.set_max_width(ui.available_width().min(760.0));
+-            ui.add_space(72.0);
+-            ui.label(RichText::new(&name).font(theme::bold(42.0)).color(theme::text()));
++            ui.add_space(above);
++            ui.label(RichText::new(&name).font(theme::bold(title_size)).color(theme::text()));
+             ui.add_space(4.0);
+             ui.label(RichText::new("Saved in app").font(theme::regular(21.0)).color(theme::text()));
+             let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
+@@ -4832,26 +4892,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -1933,7 +2451,7 @@ index 0f48cdb..dfd39d3 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -4861,9 +4903,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -4861,9 +4951,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -1947,6 +2465,20 @@ index 0f48cdb..dfd39d3 100644
      let text_h = title_g.size().y + desc_g.size().y + 3.0;
      let (rect, resp) = ui.allocate_exact_size(vec2(w, (text_h + 26.0).max(58.0)), Sense::click());
      let resp = named(resp, title).on_hover_cursor(egui::CursorIcon::PointingHand);
+diff --git a/src/ui/playback.rs b/src/ui/playback.rs
+index 5168e1d..bde40f5 100644
+--- a/src/ui/playback.rs
++++ b/src/ui/playback.rs
+@@ -358,7 +358,8 @@ impl App {
+         let Some(track) = self.current().cloned() else { return };
+         let Some(m) = &mut self.media else { return };
+         // Windows fetches a cover URL on its own, through its own proxy setting only.
+-        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
++        // Android reads the cover from a file (the media card is drawn by the system).
++        let by_url = false;
+         let art = backend::art_url(&track);
+         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
+         if !by_url && let Some(url) = art {
 diff --git a/src/ui/responses.rs b/src/ui/responses.rs
 index 74a85d6..13eac57 100644
 --- a/src/ui/responses.rs

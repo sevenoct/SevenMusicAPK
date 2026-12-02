@@ -1,0 +1,166 @@
+package my.sevenboy.seven;
+
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import java.util.concurrent.ConcurrentLinkedQueue;
+
+/** The system side of Seven's playback: a media session plus its notification. */
+public class MediaBridge {
+    private static final String CHANNEL = "seven_playback";
+    private static final int NOTIFICATION_ID = 7;
+    private static final String ACTION = "my.sevenboy.seven.media.";
+
+    private final ConcurrentLinkedQueue<Integer> events = new ConcurrentLinkedQueue<Integer>();
+    private Activity activity;
+    private MediaSession session;
+    private NotificationManager manager;
+    private String title = "";
+    private String artist = "";
+    private String album = "";
+    private long durationMs = 0;
+    private Bitmap art = null;
+    private boolean playing = false;
+    private long positionMs = 0;
+
+    /** Runs on the Java main thread, so the session's callbacks arrive there too. */
+    public void init(Activity a) {
+        activity = a;
+        manager = (NotificationManager) a.getSystemService(Context.NOTIFICATION_SERVICE);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
+        channel.setShowBadge(false);
+        manager.createNotificationChannel(channel);
+
+        session = new MediaSession(a, "Seven");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { events.add(1); }
+            @Override public void onPause() { events.add(2); }
+            @Override public void onSkipToNext() { events.add(3); }
+            @Override public void onSkipToPrevious() { events.add(4); }
+            @Override public void onStop() { events.add(5); }
+        });
+        session.setActive(true);
+
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                String action = intent.getAction();
+                if (action == null) return;
+                if (action.equals(ACTION + "play")) events.add(1);
+                else if (action.equals(ACTION + "pause")) events.add(2);
+                else if (action.equals(ACTION + "next")) events.add(3);
+                else if (action.equals(ACTION + "prev")) events.add(4);
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(ACTION + "play");
+        filter.addAction(ACTION + "pause");
+        filter.addAction(ACTION + "next");
+        filter.addAction(ACTION + "prev");
+        if (Build.VERSION.SDK_INT >= 33) {
+            a.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            if (a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                a.requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 7);
+            }
+        } else {
+            a.registerReceiver(receiver, filter);
+        }
+    }
+
+    /** The next button pressed on the system card: 1 play, 2 pause, 3 next, 4 previous, 5 stop; 0 none. */
+    public int poll() {
+        Integer e = events.poll();
+        return e == null ? 0 : e.intValue();
+    }
+
+    /** A new song: its names, cover (a file path, or empty) and length. */
+    public void track(String t, String ar, String al, String artPath, long duration) {
+        title = t;
+        artist = ar;
+        album = al;
+        durationMs = duration;
+        art = null;
+        if (artPath != null && artPath.length() > 0) {
+            try {
+                art = BitmapFactory.decodeFile(artPath);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (session == null) return;
+        MediaMetadata.Builder m = new MediaMetadata.Builder();
+        m.putString(MediaMetadata.METADATA_KEY_TITLE, title);
+        m.putString(MediaMetadata.METADATA_KEY_ARTIST, artist);
+        m.putString(MediaMetadata.METADATA_KEY_ALBUM, album);
+        if (durationMs > 0) m.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs);
+        if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+        session.setMetadata(m.build());
+        post();
+    }
+
+    /** Play state and position (milliseconds); Android moves the bar along by itself. */
+    public void state(boolean isPlaying, long position) {
+        playing = isPlaying;
+        positionMs = position;
+        if (session == null) return;
+        long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP;
+        PlaybackState.Builder b = new PlaybackState.Builder();
+        b.setActions(actions);
+        b.setState(isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position, isPlaying ? 1.0f : 0.0f);
+        session.setPlaybackState(b.build());
+        post();
+    }
+
+    private PendingIntent button(String name, int code) {
+        Intent i = new Intent(ACTION + name);
+        i.setPackage(activity.getPackageName());
+        return PendingIntent.getBroadcast(activity, code, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private Notification.Action action(int icon, String label, PendingIntent pi) {
+        return new Notification.Action.Builder(Icon.createWithResource(activity, icon), label, pi).build();
+    }
+
+    private void post() {
+        if (manager == null || session == null || title.length() == 0) return;
+        Intent launch = activity.getPackageManager().getLaunchIntentForPackage(activity.getPackageName());
+        PendingIntent open = PendingIntent.getActivity(activity, 0, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder n = new Notification.Builder(activity, CHANNEL);
+        n.setSmallIcon(android.R.drawable.ic_media_play);
+        n.setContentTitle(title);
+        n.setContentText(artist);
+        n.setSubText(album.length() > 0 ? album : null);
+        if (art != null) n.setLargeIcon(art);
+        n.setContentIntent(open);
+        n.setOngoing(playing);
+        n.setShowWhen(false);
+        n.setVisibility(Notification.VISIBILITY_PUBLIC);
+        n.addAction(action(android.R.drawable.ic_media_previous, "Previous", button("prev", 1)));
+        if (playing) {
+            n.addAction(action(android.R.drawable.ic_media_pause, "Pause", button("pause", 2)));
+        } else {
+            n.addAction(action(android.R.drawable.ic_media_play, "Play", button("play", 3)));
+        }
+        n.addAction(action(android.R.drawable.ic_media_next, "Next", button("next", 4)));
+        n.setStyle(new Notification.MediaStyle()
+                .setMediaSession(session.getSessionToken())
+                .setShowActionsInCompactView(0, 1, 2));
+        try {
+            manager.notify(NOTIFICATION_ID, n.build());
+        } catch (Throwable ignored) {
+        }
+    }
+}
