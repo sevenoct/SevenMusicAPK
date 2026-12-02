@@ -100,7 +100,7 @@ jobs:
           {
             echo "check-script: plain cargo (no cargo-ndk), NDK $NDK"
             cat ../patch-status.txt
-            cargo check --target aarch64-linux-android --bin bitchord 2>&1
+            cargo check --target aarch64-linux-android --lib 2>&1
           } | tee ../check.log
           echo "errors: $(grep -c '^error' ../check.log)" | tee -a "$GITHUB_STEP_SUMMARY"
           grep -E -A3 "^error" ../check.log | head -80 | tee -a "$GITHUB_STEP_SUMMARY"
@@ -111,3 +111,66 @@ jobs:
         with:
           name: android-port-check-log
           path: check.log
+
+  # Stage 2 result: the real app as an installable APK (debug-signed). It starts, but sign-in,
+  # the media notification and the file pickers are still stubs (see progress-android.md).
+  app-apk:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: mine
+
+      - name: Unpack the base source and apply the patches
+        shell: bash
+        run: |
+          mkdir src
+          unzip -q "mine/$BASE" -d src
+          cd src
+          git init -q
+          git apply --whitespace=nowarn "../mine/$PATCH"
+          git apply --whitespace=nowarn "../mine/$ANDROID_PATCH"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+
+      - name: Point the tools at the runner's Android SDK and NDK
+        shell: bash
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot --target=aarch64-linux-android26" >> "$GITHUB_ENV"
+
+      - name: Install cargo-apk
+        run: cargo install cargo-apk --locked
+
+      - name: Build the APK
+        shell: bash
+        working-directory: src
+        run: |
+          set +e
+          cargo apk build 2>&1 | tee ../build.log
+          status=${PIPESTATUS[0]}
+          echo "errors: $(grep -c '^error' ../build.log)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E -A3 '^error' ../build.log | head -60 | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Seven-android-app
+          path: src/target/debug/apk/*.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-app-build-log
+          path: build.log
