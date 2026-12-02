@@ -72,6 +72,7 @@ jobs:
           else
             echo "android.patch: NOT FOUND (only seven.patch applied)" > ../patch-status.txt
           fi
+          grep -E '^(eframe|rquickjs) ' Cargo.toml >> ../patch-status.txt || true
           cat ../patch-status.txt
 
       - uses: dtolnay/rust-toolchain@stable
@@ -93,6 +94,8 @@ jobs:
           export CXX_aarch64_linux_android="$BIN/aarch64-linux-android26-clang++"
           export AR_aarch64_linux_android="$BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android26-clang"
+          # rquickjs has no ready-made bindings for Android, so bindgen generates them and needs the NDK headers.
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot --target=aarch64-linux-android26"
           set +e
           {
             echo "check-script: plain cargo (no cargo-ndk), NDK $NDK"
