@@ -40,22 +40,6 @@ jobs:
       - name: Install cargo-apk
         run: cargo install cargo-apk --locked
 
-      # The media session (notification + lock screen / dynamic bar controls) is a little Java
-      # class, built here into a dex that ships in the APK's assets (see src/android/media.rs).
-      - name: Build the media session (MediaBridge.java to media.dex)
-        shell: bash
-        run: |
-          set -eo pipefail
-          mkdir -p src/android-assets jbuild/classes
-          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
-          [ -f "$ANDROID_JAR" ] || ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)"
-          D8="$(ls -d "$ANDROID_HOME"/build-tools/*/d8 | sort -V | tail -n 1)"
-          echo "android.jar: $ANDROID_JAR"; echo "d8: $D8"
-          javac --release 8 -classpath "$ANDROID_JAR" -d jbuild/classes mine/MediaBridge.java
-          "$D8" --release --min-api 26 --lib "$ANDROID_JAR" --output jbuild $(find jbuild/classes -name '*.class')
-          cp jbuild/classes.dex src/android-assets/media.dex
-          ls -la src/android-assets
-
       - name: Build the APK
         working-directory: android-shell
         run: cargo apk build
@@ -204,6 +188,26 @@ jobs:
 
       - name: Install cargo-apk
         run: cargo install cargo-apk --locked
+
+      # The media session (notification + lock screen / dynamic bar controls) is a little Java
+      # class, built here into a dex that ships in the APK's assets (see src/android/media.rs).
+      # cargo-apk needs the assets folder to exist, so it is made first.
+      - name: Build the media session (MediaBridge.java to media.dex)
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p src/android-assets jbuild/classes
+          if [ ! -f mine/MediaBridge.java ]; then
+            echo "MediaBridge.java is missing from the repository root (next to icon.png)"; ls mine; exit 1
+          fi
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          [ -f "$ANDROID_JAR" ] || ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)"
+          D8="$(ls -d "$ANDROID_HOME"/build-tools/*/d8 | sort -V | tail -n 1)"
+          echo "android.jar: $ANDROID_JAR"; echo "d8: $D8"
+          javac --release 8 -classpath "$ANDROID_JAR" -d jbuild/classes mine/MediaBridge.java
+          "$D8" --release --min-api 26 --lib "$ANDROID_JAR" --output jbuild $(find jbuild/classes -name '*.class')
+          cp jbuild/classes.dex src/android-assets/media.dex
+          ls -la src/android-assets
 
       - name: Build the APK
         shell: bash
