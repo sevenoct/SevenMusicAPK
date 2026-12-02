@@ -132,6 +132,42 @@ jobs:
           git apply --whitespace=nowarn "../mine/$PATCH"
           git apply --whitespace=nowarn "../mine/$ANDROID_PATCH"
 
+      - name: Make the launcher icons from icon.png
+        shell: bash
+        run: |
+          python3 -m pip install --quiet pillow || sudo apt-get install -y python3-pil
+          python3 - <<'PY'
+          import os
+          from PIL import Image
+          src = Image.open("mine/icon.png").convert("RGBA")
+          box = src.getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox() or (0, 0, *src.size)
+          note = src.crop(box)
+          def foreground(size):
+              canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              scale = size * 0.52 / max(note.size)
+              n = note.resize((max(1, round(note.width * scale)), max(1, round(note.height * scale))), Image.LANCZOS)
+              canvas.paste(n, ((size - n.width) // 2, (size - n.height) // 2), n)
+              return canvas
+          for name, px in {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}.items():
+              d = f"src/res/mipmap-{name}"
+              os.makedirs(d, exist_ok=True)
+              fg = foreground(px)
+              fg.save(f"{d}/ic_launcher_foreground.png")
+              Image.new("RGBA", (px, px), (0, 0, 0, 255)).save(f"{d}/ic_launcher_background.png")
+              full = Image.new("RGBA", (px, px), (0, 0, 0, 255))
+              full.alpha_composite(fg)
+              legacy = px * 48 // 108
+              full.crop((px * 18 // 108, px * 18 // 108, px * 90 // 108, px * 90 // 108)).resize((legacy, legacy), Image.LANCZOS).save(f"{d}/ic_launcher.png")
+          os.makedirs("src/res/mipmap-anydpi-v26", exist_ok=True)
+          open("src/res/mipmap-anydpi-v26/ic_launcher.xml", "w").write(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '  <background android:drawable="@mipmap/ic_launcher_background"/>\n'
+              '  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
+              '</adaptive-icon>\n')
+          PY
+          find src/res -type f | sort
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -164,10 +200,14 @@ jobs:
           grep -E -A3 '^error' ../build.log | head -60 | tee -a "$GITHUB_STEP_SUMMARY"
           exit $status
 
+      - name: Name the APK
+        shell: bash
+        run: cp src/target/debug/apk/*.apk SevenMusic.apk
+
       - uses: actions/upload-artifact@v4
         with:
-          name: Seven-android-app
-          path: src/target/debug/apk/*.apk
+          name: Seven-Music-android
+          path: SevenMusic.apk
 
       - uses: actions/upload-artifact@v4
         if: always()
