@@ -1,0 +1,65 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index d532173..a2cd006 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -12,9 +12,8 @@ base64 = "0.22.1"
+ bytes = "1.12.1"
+ crossbeam-channel = "0.5.17"
+ directories = "6.0.0"
+-discord-rich-presence = "1.1.0"
+ dom_query = { version = "0.28.0", default-features = false }
+-eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
++eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "links", "clipboard", "accesskit", "persistence", "android-native-activity"] }
+ egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
+ futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+ egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
+@@ -28,7 +27,7 @@ memmap2 = "0.9.11"
+ raw-window-handle = "0.6"
+ # The one client that can also speak rustls is Genius's (lyrics.rs): its bot filter scores
+ # the TLS handshake itself, and the system stack's signature is refused.
+-reqwest = { version = "0.12", default-features = false, features = ["default-tls", "rustls-tls-native-roots", "gzip", "json", "socks", "multipart"] }
++reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "json", "socks", "multipart"] }
+ # A fan list's files are whatever its keepers uploaded: WAV and AIFF (the RIFF readers
+ # need symphonia's PCM codec), Ogg, MP4, MP3 and FLAC. Without the codec a real file
+ # still opens its container and then refuses it, which reads as an unknown format.
+@@ -43,15 +42,11 @@ sha1 = "0.10.7"
+ sha2 = "0.10.9"
+ hmac = "0.12.1"
+ serde_json = "1.0.151"
+-souvlaki = "0.8.3"
+-tao = "0.37.1"
+ tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+-wry = "0.57.0"
+-rfd = "0.17.2"
+ url = "2.5.8"
+ # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
+-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
+-tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
++wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan"] }
++tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+ mp4ameta = "0.13.0"
+ md-5 = "0.10"
+ unicode-normalization = "0.1.26"
+@@ -59,9 +54,21 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "i
+ rusty-opus = "1.0.2"
+ unicode-bidi = "0.3"
+ 
+-[target.'cfg(not(target_os = "linux"))'.dependencies]
++[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+ tray-icon = "0.26.1"
+ 
++# Desktop-only: replaced on Android (WebView via JNI, media notification, SAF picker).
++[target.'cfg(not(target_os = "android"))'.dependencies]
++discord-rich-presence = "1.1.0"
++souvlaki = "0.8.3"
++tao = "0.37.1"
++wry = "0.57.0"
++rfd = "0.17.2"
++
++[target.'cfg(target_os = "android")'.dependencies]
++winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
++android_logger = "0.14"
++
+ [target.'cfg(windows)'.dependencies]
+ # Windows Credential Manager, for the Google and Spotify sign-ins.
+ keyring = { version = "3.6.3", features = ["windows-native"] }
