@@ -77,21 +77,24 @@ jobs:
         with:
           workspaces: src
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
       - name: cargo check for Android
         shell: bash
         working-directory: src
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CARGO_TERM_COLOR=never
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$BIN/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android26-clang"
           set +e
-          # cargo-ndk adds its own --message-format, so none is passed here.
-          cargo ndk -t arm64-v8a --platform 26 check --bin bitchord 2>&1 | tee ../check.log
+          {
+            echo "check-script: plain cargo (no cargo-ndk), NDK $NDK"
+            cargo check --target aarch64-linux-android --bin bitchord 2>&1
+          } | tee ../check.log
           echo "errors: $(grep -c '^error' ../check.log)" | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -E -A1 "^error" ../check.log | head -60 | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E -A3 "^error" ../check.log | head -80 | tee -a "$GITHUB_STEP_SUMMARY"
           exit 0
 
       - uses: actions/upload-artifact@v4
