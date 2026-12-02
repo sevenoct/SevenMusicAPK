@@ -1,0 +1,98 @@
+name: build-android
+
+on: push
+
+permissions:
+  contents: write
+
+env:
+  # The Windows app's patch and the BitChord source it applies to. Copy both from the Windows
+  # repository; replace seven.patch here whenever it changes there.
+  BASE: base-src.zip
+  PATCH: seven.patch
+  # The Android-only changes on top of seven.patch (stage 2 onwards). Optional.
+  ANDROID_PATCH: android.patch
+
+jobs:
+  # Stage 1: a bare eframe app, to prove the toolchain and get an installable APK.
+  shell-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android-shell
+
+      - name: Point the tools at the runner's Android SDK and NDK
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          ls "$ANDROID_HOME/platforms" || true
+
+      - name: Install cargo-apk
+        run: cargo install cargo-apk --locked
+
+      - name: Build the APK
+        working-directory: android-shell
+        run: cargo apk build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Seven-android-shell
+          path: android-shell/target/debug/apk/*.apk
+
+  # Stage 2 guide: does the real app compile for Android yet? It is expected to fail at first.
+  # The log lists every place that still needs an Android version; it never blocks the APK above.
+  port-check:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: mine
+
+      - name: Unpack the base source and apply the patches
+        shell: bash
+        run: |
+          mkdir src
+          unzip -q "mine/$BASE" -d src
+          cd src
+          git init -q
+          git apply --whitespace=nowarn "../mine/$PATCH"
+          if [ -f "../mine/$ANDROID_PATCH" ]; then git apply --whitespace=nowarn "../mine/$ANDROID_PATCH"; fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: cargo check for Android
+        shell: bash
+        working-directory: src
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          set +e
+          cargo ndk -t arm64-v8a --platform 26 check --bin bitchord --message-format short 2>&1 | tee ../check.log
+          echo "errors: $(grep -c '^.*error' ../check.log)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E "^(error|.*: error)" ../check.log | sed -E 's/:[0-9]+:[0-9]+:.*//' | sort | uniq -c | sort -rn | head -40 | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-port-check-log
+          path: check.log
