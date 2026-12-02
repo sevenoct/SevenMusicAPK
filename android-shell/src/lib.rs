@@ -1,4 +1,3 @@
-
 //! Stage 1 of Seven for Android: a bare eframe window. It only proves that the toolchain
 //! (NDK, cargo-apk, eframe's Android backend) builds and starts on a phone. The real app
 //! is brought over from `seven.patch` in later stages.
