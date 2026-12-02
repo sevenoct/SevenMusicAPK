@@ -69,3 +69,484 @@ index d532173..1f269ec 100644
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
+diff --git a/src/android/discord.rs b/src/android/discord.rs
+new file mode 100644
+index 0000000..e7e6562
+--- /dev/null
++++ b/src/android/discord.rs
+@@ -0,0 +1,150 @@
++//! (Android stub: no Discord IPC here; the settings types stay so the UI compiles.)
++//! Discord Rich Presence: "Listening to <song>" with cover art and a progress bar.
++//!
++//! A worker thread owns the IPC pipe so a missing or restarting Discord never blocks the
++//! UI. The UI sends the wanted state whenever it changes; the worker coalesces bursts
++//! (Discord rate-limits activity updates) and reconnects every 15 s while Discord is
++//! closed.
++
++
++use crossbeam_channel::Sender;
++
++/// Application ID from the Discord Developer Portal. Its name is what Discord shows
++/// as "Listening to <name>" in the profile card.
++
++/// The name after the verb, until the card is customised: the head of the card reads
++/// "Listening to BitChord PC Continued", which is what the app is called.
++const DEFAULT_NAME: &str = "Seven";
++
++#[derive(Clone, Debug, PartialEq)]
++pub struct Presence {
++    pub video_id: String,
++    pub title: String,
++    pub artist: String,
++    pub album: Option<String>,
++    pub art: Option<String>,
++    /// The audio quality mark beside the artist ("Dolby Atmos", "Lossless", …).
++    pub quality: Option<String>,
++    /// Unix ms when the song (virtually) started, so Discord draws elapsed time.
++    pub start_ms: i64,
++    pub end_ms: Option<i64>,
++}
++
++/// The verb Discord puts above the card ("Listening to …").
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum ActivityKind {
++    Listening,
++    Playing,
++    Watching,
++    Competing,
++}
++
++impl ActivityKind {
++    pub fn label(self) -> &'static str {
++        match self {
++            Self::Listening => "Listening",
++            Self::Playing => "Playing",
++            Self::Watching => "Watching",
++            Self::Competing => "Competing",
++        }
++    }
++
++    fn parse(s: &str) -> Self {
++        match s {
++            "playing" => Self::Playing,
++            "watching" => Self::Watching,
++            "competing" => Self::Competing,
++            _ => Self::Listening,
++        }
++    }
++
++    fn key(self) -> &'static str {
++        match self {
++            Self::Listening => "listening",
++            Self::Playing => "playing",
++            Self::Watching => "watching",
++            Self::Competing => "competing",
++        }
++    }
++
++}
++
++/// How the card is worded, as the desktop app's Discord settings. The defaults
++/// reproduce the plain card: the app's name above it, the song on the bold line, the
++/// artist under it, the quality beside the cover, and the two fixed buttons.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Prefs {
++    /// Which of the song and the artist Discord repeats beside your name in a channel.
++    pub lead_with_song: bool,
++    /// Let a measured premium format earn the cover's line.
++    pub show_quality: bool,
++    /// Reveal the wording fields in Settings.
++    pub advanced: bool,
++    pub activity: ActivityKind,
++    /// What follows the verb; empty leaves it to Discord.
++    pub name: String,
++}
++
++impl Default for Prefs {
++    fn default() -> Self {
++        Self { lead_with_song: true, show_quality: true, advanced: false, activity: ActivityKind::Listening, name: DEFAULT_NAME.to_owned() }
++    }
++}
++
++impl Prefs {
++    pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
++        let flag = |k: &str, default: bool| get(k).map_or(default, |v| v == "1");
++        Self {
++            lead_with_song: flag("discord_lead_with_song", true),
++            show_quality: flag("discord_show_quality", true),
++            advanced: flag("discord_advanced", false),
++            activity: ActivityKind::parse(&get("discord_activity").unwrap_or_default()),
++            name: get("discord_name").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_NAME.to_owned()),
++        }
++    }
++
++    pub fn save(&self, s: &mut dyn eframe::Storage) {
++        let b = |v: bool| if v { "1" } else { "0" }.to_owned();
++        s.set_string("discord_lead_with_song", b(self.lead_with_song));
++        s.set_string("discord_show_quality", b(self.show_quality));
++        s.set_string("discord_advanced", b(self.advanced));
++        s.set_string("discord_activity", self.activity.key().to_owned());
++        s.set_string("discord_name", self.name.clone());
++    }
++
++    /// The plain card again: the activity and its name back to their defaults, with the
++    /// two switches above them untouched. Settings calls this when "Customize the card"
++    /// is switched off.
++    pub fn reset_card(&mut self) {
++        let default = Self::default();
++        self.advanced = false;
++        self.activity = default.activity;
++        self.name = default.name;
++    }
++}
++
++
++/// What the worker is told: a new presence, or new wording for the card.
++enum Msg {
++    Presence(Option<Presence>),
++    Prefs(Prefs),
++}
++
++pub struct Discord {
++    tx: Sender<Msg>,
++}
++
++impl Discord {
++    /// Android has no Discord IPC socket, so there is never a presence to update.
++    pub fn spawn() -> Option<Self> {
++        None
++    }
++
++    pub fn set(&self, _p: Option<Presence>) {
++        let _ = &self.tx;
++    }
++
++    pub fn set_prefs(&self, p: Prefs) {
++        let _ = self.tx.send(Msg::Prefs(p));
++    }
++}
+diff --git a/src/android/filedialog.rs b/src/android/filedialog.rs
+new file mode 100644
+index 0000000..ba8c7a7
+--- /dev/null
++++ b/src/android/filedialog.rs
+@@ -0,0 +1,45 @@
++//! Android stand-in for the desktop file dialogs (`rfd`). Every dialog answers "nothing
++//! chosen" until the Android picker (SAF) is wired in at stage 5.
++
++use std::path::{Path, PathBuf};
++
++#[derive(Default)]
++pub struct FileDialog;
++
++impl FileDialog {
++    pub fn new() -> Self {
++        Self
++    }
++
++    pub fn set_title(self, _title: impl Into<String>) -> Self {
++        self
++    }
++
++    pub fn set_directory(self, _dir: impl AsRef<Path>) -> Self {
++        self
++    }
++
++    pub fn set_file_name(self, _name: impl Into<String>) -> Self {
++        self
++    }
++
++    pub fn add_filter(self, _name: impl Into<String>, _extensions: &[impl ToString]) -> Self {
++        self
++    }
++
++    pub fn pick_file(self) -> Option<PathBuf> {
++        None
++    }
++
++    pub fn pick_files(self) -> Option<Vec<PathBuf>> {
++        None
++    }
++
++    pub fn pick_folder(self) -> Option<PathBuf> {
++        None
++    }
++
++    pub fn save_file(self) -> Option<PathBuf> {
++        None
++    }
++}
+diff --git a/src/android/login.rs b/src/android/login.rs
+new file mode 100644
+index 0000000..e9171ec
+--- /dev/null
++++ b/src/android/login.rs
+@@ -0,0 +1,35 @@
++//! Android stub for the sign-in windows. The real thing (a WebView through JNI) is stage 3;
++//! until then signing in reports that it is not available yet.
++
++use std::path::PathBuf;
++
++/// Which sign-in.
++#[derive(Clone, Copy)]
++pub enum Site {
++    /// youtube.com, for YouTube Music.
++    Google,
++    /// open.spotify.com, for the Spotify transfer.
++    Spotify,
++}
++
++pub enum Outcome {
++    /// Google: the `Cookie` header value for youtube.com. Spotify: the `sp_dc` cookie's value.
++    Cookie(String),
++    Cancelled,
++    Failed(String),
++}
++
++/// Command-line flags of the desktop child process; unused on Android.
++pub const FLAG: &str = "--login";
++pub const SPOTIFY_FLAG: &str = "--login-spotify";
++
++pub fn spawn(_site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
++    done(Outcome::Failed("Sign-in is not available on Android yet".to_owned()));
++}
++
++pub fn child_main(_site: Site, _profile_dir: PathBuf) {}
++
++/// Delete the webview profile so the next sign-in starts fresh.
++pub fn forget(profile_dir: &std::path::Path) {
++    let _ = std::fs::remove_dir_all(profile_dir);
++}
+diff --git a/src/android/media.rs b/src/android/media.rs
+new file mode 100644
+index 0000000..51eb77c
+--- /dev/null
++++ b/src/android/media.rs
+@@ -0,0 +1,31 @@
++//! Android stub: the system media notification arrives in stage 4. Until then there are
++//! no media-button events and `Media::new` reports "unavailable".
++
++use crossbeam_channel::Sender;
++
++/// The remote-control commands the player understands (same names as the desktop ones).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum MediaControlEvent {
++    Play,
++    Pause,
++    Stop,
++    Toggle,
++    Next,
++    Previous,
++}
++
++pub struct Media;
++
++impl Media {
++    pub fn new(
++        _hwnd: Option<*mut std::ffi::c_void>,
++        _tx: Sender<MediaControlEvent>,
++        _wake: impl Fn() + Send + Sync + 'static,
++    ) -> Option<Self> {
++        None
++    }
++
++    pub fn set_track(&mut self, _title: &str, _artist: &str, _album: Option<&str>, _cover: Option<&str>, _secs: Option<u32>) {}
++
++    pub fn set_playing(&mut self, _playing: bool) {}
++}
+diff --git a/src/android/tray.rs b/src/android/tray.rs
+new file mode 100644
+index 0000000..47a6926
+--- /dev/null
++++ b/src/android/tray.rs
+@@ -0,0 +1,28 @@
++//! Android stub: there is no system tray. `Tray::new` always fails, so the app never
++//! believes it can hide to a tray.
++
++#[path = "../tray/window.rs"]
++mod window;
++
++pub use window::{Action, Window};
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Cmd {
++    Show,
++    Quit,
++}
++
++pub struct Tray;
++
++impl Tray {
++    pub fn new(
++        _icon: &'static crate::appicon::Variant,
++        _wake: impl Fn() + Send + Sync + Clone + 'static,
++    ) -> anyhow::Result<Self> {
++        Err(anyhow::anyhow!("no system tray on Android"))
++    }
++
++    pub fn take(&self) -> impl Iterator<Item = Cmd> + '_ {
++        std::iter::empty()
++    }
++}
+diff --git a/src/android/turnstile.rs b/src/android/turnstile.rs
+new file mode 100644
+index 0000000..2bb3a33
+--- /dev/null
++++ b/src/android/turnstile.rs
+@@ -0,0 +1,11 @@
++//! Android stub: the Cloudflare turnstile needs a WebView, which arrives in stage 3.
++
++use std::path::PathBuf;
++
++pub const FLAG: &str = "--turnstile";
++
++pub fn obtain(_profile_dir: PathBuf) -> anyhow::Result<String> {
++    anyhow::bail!("the Cloudflare check is not available on Android yet")
++}
++
++pub fn child_main(_profile_dir: PathBuf) {}
+diff --git a/src/downloads.rs b/src/downloads.rs
+index 7ad06c7..135a8b1 100644
+--- a/src/downloads.rs
++++ b/src/downloads.rs
+@@ -125,7 +125,7 @@ pub fn set_folder(folder: PathBuf) {
+ pub fn pick_folder(ctx: &egui::Context) {
+     let ctx = ctx.clone();
+     std::thread::spawn(move || {
+-        if let Some(dir) = rfd::FileDialog::new().set_title("Download folder").set_directory(folder()).pick_folder() {
++        if let Some(dir) = crate::filedialog::FileDialog::new().set_title("Download folder").set_directory(folder()).pick_folder() {
+             set_folder(dir);
+             ctx.request_repaint();
+         }
+diff --git a/src/main.rs b/src/main.rs
+index 01ae921..2ef25b0 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,5 +1,8 @@
+ #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+ 
++#[cfg(target_os = "android")]
++#[path = "android/filedialog.rs"]
++mod filedialog;
+ mod appicon;
+ mod apple;
+ mod album_logo;
+@@ -19,6 +22,7 @@ mod bestpart;
+ mod bidi;
+ mod cache;
+ mod deeplink;
++#[cfg_attr(target_os = "android", path = "android/discord.rs")]
+ mod discord;
+ mod dash;
+ mod downloads;
+@@ -29,8 +33,10 @@ mod innertube;
+ mod jsc;
+ mod lastfm;
+ mod localpl;
++#[cfg_attr(target_os = "android", path = "android/login.rs")]
+ mod login;
+ mod lyrics;
++#[cfg_attr(target_os = "android", path = "android/media.rs")]
+ mod media;
+ mod model;
+ mod motion;
+@@ -44,7 +50,9 @@ mod sysvol;
+ mod theme;
+ mod transfer;
+ mod translate;
++#[cfg_attr(target_os = "android", path = "android/tray.rs")]
+ mod tray;
++#[cfg_attr(target_os = "android", path = "android/turnstile.rs")]
+ mod turnstile;
+ mod ui;
+ mod update;
+diff --git a/src/proxy.rs b/src/proxy.rs
+index 93427e6..b913928 100644
+--- a/src/proxy.rs
++++ b/src/proxy.rs
+@@ -284,6 +284,7 @@ async fn relay_one(client: &mut TcpStream) -> anyhow::Result<()> {
+ /// custom proxy, or none at all, needs saying. (Chromium takes no password here: an
+ /// authenticated proxy asks for it in the window.) `unbound`: no device-bound sessions
+ /// (see `login::run`).
++#[cfg(not(target_os = "android"))]
+ pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder<'_> {
+     #[cfg(windows)]
+     {
+diff --git a/src/ui/account.rs b/src/ui/account.rs
+index 06f1549..785d4a2 100644
+--- a/src/ui/account.rs
++++ b/src/ui/account.rs
+@@ -11,7 +11,7 @@ impl App {
+     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
+         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
+         std::thread::spawn(move || {
+-            let files = rfd::FileDialog::new().set_title("Upload music").add_filter("Audio", UPLOAD_EXTS).pick_files();
++            let files = crate::filedialog::FileDialog::new().set_title("Upload music").add_filter("Audio", UPLOAD_EXTS).pick_files();
+             if let Some(files) = files {
+                 *slot.lock().unwrap() = Some(files);
+                 ctx.request_repaint();
+diff --git a/src/ui/fx.rs b/src/ui/fx.rs
+index d9787e6..7d83f48 100644
+--- a/src/ui/fx.rs
++++ b/src/ui/fx.rs
+@@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
+ pub fn pick_photo(dir: &std::path::Path) {
+     let dir = dir.to_owned();
+     std::thread::spawn(move || {
+-        let Some(file) = rfd::FileDialog::new().set_title("Choose a profile photo").add_filter("Image", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file() else { return };
++        let Some(file) = crate::filedialog::FileDialog::new().set_title("Choose a profile photo").add_filter("Image", &["png", "jpg", "jpeg", "webp", "bmp"]).pick_file() else { return };
+         let Ok(img) = image::open(&file) else { return };
+         let side = img.width().min(img.height());
+         if side == 0 {
+diff --git a/src/ui/lyrics_share.rs b/src/ui/lyrics_share.rs
+index 8425182..616e1e4 100644
+--- a/src/ui/lyrics_share.rs
++++ b/src/ui/lyrics_share.rs
+@@ -345,7 +345,7 @@ impl LyricsShare {
+         self.work = Some(Work::Save(rx));
+         self.message = None;
+         std::thread::spawn(move || {
+-            let path = rfd::FileDialog::new().set_title("Save lyrics card").add_filter("PNG image", &["png"]).set_file_name("Seven lyrics.png").save_file();
++            let path = crate::filedialog::FileDialog::new().set_title("Save lyrics card").add_filter("PNG image", &["png"]).set_file_name("Seven lyrics.png").save_file();
+             let result = match path {
+                 None => Ok(None),
+                 Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index b5aeb32..becd783 100644
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -44,7 +44,7 @@ use std::time::Duration;
+ 
+ use crossbeam_channel::Receiver;
+ use egui::{Color32, Ui};
+-use souvlaki::MediaControlEvent;
++use crate::media::MediaControlEvent;
+ 
+ use crate::audio::{AudioEvent, AudioHandle};
+ use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
+diff --git a/src/ui/pages.rs b/src/ui/pages.rs
+index 0f48cdb..005162e 100644
+--- a/src/ui/pages.rs
++++ b/src/ui/pages.rs
+@@ -1798,7 +1798,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+                         let data_dir = app.backend.data_dir().to_owned();
+                         let target_id = id.to_owned();
+                         std::thread::spawn(move || {
+-                            if let Some(file) = rfd::FileDialog::new()
++                            if let Some(file) = crate::filedialog::FileDialog::new()
+                                 .set_title("Select PNG Title Logo")
+                                 .add_filter("PNG Image", &["png"])
+                                 .pick_file()
+diff --git a/src/ui/responses.rs b/src/ui/responses.rs
+index 74a85d6..13eac57 100644
+--- a/src/ui/responses.rs
++++ b/src/ui/responses.rs
+@@ -4,7 +4,7 @@ use std::collections::HashSet;
+ use std::sync::atomic::Ordering;
+ use std::time::Duration;
+ 
+-use souvlaki::MediaControlEvent;
++use crate::media::MediaControlEvent;
+ 
+ use crate::audio::{AudioCmd, AudioEvent};
+ use crate::backend::{Req, Resp};
