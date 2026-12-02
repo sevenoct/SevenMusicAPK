@@ -1,8 +1,22 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index d532173..1f269ec 100644
+index d532173..85daa82 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -12,9 +12,8 @@ base64 = "0.22.1"
+@@ -5,6 +5,13 @@ edition = "2024"
+ license = "GPL-3.0-only"
+ repository = "https://github.com/jackychan4891/BitChord-PC-Continued"
+ description = "Seven: a native music player"
++# Android builds the app as a library (the activity loads it); there is no executable.
++autobins = false
++
++[lib]
++name = "bitchord"
++path = "src/main.rs"
++crate-type = ["cdylib"]
+ 
+ [dependencies]
+ anyhow = "1.0.104"
+@@ -12,9 +19,8 @@ base64 = "0.22.1"
  bytes = "1.12.1"
  crossbeam-channel = "0.5.17"
  directories = "6.0.0"
@@ -13,7 +27,7 @@ index d532173..1f269ec 100644
  egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
  futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
  egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
-@@ -28,12 +27,12 @@ memmap2 = "0.9.11"
+@@ -28,12 +34,12 @@ memmap2 = "0.9.11"
  raw-window-handle = "0.6"
  # The one client that can also speak rustls is Genius's (lyrics.rs): its bot filter scores
  # the TLS handshake itself, and the system stack's signature is refused.
@@ -28,7 +42,7 @@ index d532173..1f269ec 100644
  # Reading app.ron the way eframe does, to tell a good copy from a broken one (main.rs).
  ron = "0.12"
  roxmltree = "0.21.1"
-@@ -43,15 +42,11 @@ sha1 = "0.10.7"
+@@ -43,15 +49,11 @@ sha1 = "0.10.7"
  sha2 = "0.10.9"
  hmac = "0.12.1"
  serde_json = "1.0.151"
@@ -46,7 +60,7 @@ index d532173..1f269ec 100644
  mp4ameta = "0.13.0"
  md-5 = "0.10"
  unicode-normalization = "0.1.26"
-@@ -59,9 +54,21 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "i
+@@ -59,9 +61,21 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "i
  rusty-opus = "1.0.2"
  unicode-bidi = "0.3"
  
@@ -69,6 +83,35 @@ index d532173..1f269ec 100644
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
+@@ -101,5 +115,28 @@ panic = "unwind"
+ [profile.dev.package."*"]
+ opt-level = 2
+ 
++[profile.dev]
++# The debug APK is the one that gets built for now: egui is unusably slow at opt-level 0,
++# and debug info would make the APK huge.
++opt-level = 2
++debug = false
++
++[package.metadata.android]
++package = "my.sevenboy.seven"
++build_targets = ["aarch64-linux-android"]
++
++[[package.metadata.android.uses_permission]]
++name = "android.permission.INTERNET"
++
++[[package.metadata.android.uses_permission]]
++name = "android.permission.ACCESS_NETWORK_STATE"
++
++[package.metadata.android.sdk]
++min_sdk_version = 26
++target_sdk_version = 34
++
++[package.metadata.android.application]
++label = "Seven"
++
+ [build-dependencies]
+ winresource = "0.1.31"
 diff --git a/src/android/discord.rs b/src/android/discord.rs
 new file mode 100644
 index 0000000..e7e6562
@@ -406,10 +449,21 @@ index 0000000..2bb3a33
 +
 +pub fn child_main(_profile_dir: PathBuf) {}
 diff --git a/src/downloads.rs b/src/downloads.rs
-index 7ad06c7..135a8b1 100644
+index 7ad06c7..96f8b7e 100644
 --- a/src/downloads.rs
 +++ b/src/downloads.rs
-@@ -125,7 +125,7 @@ pub fn set_folder(folder: PathBuf) {
+@@ -49,6 +49,10 @@ pub fn default_folder() -> PathBuf {
+ }
+ 
+ fn music_dir() -> PathBuf {
++    // Android has no user folders for the `directories` crate: keep downloads in the app's own folder.
++    #[cfg(target_os = "android")]
++    return crate::data_dir().join("Music");
++    #[cfg(not(target_os = "android"))]
+     directories::UserDirs::new()
+         .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+         .unwrap_or_else(|| PathBuf::from("."))
+@@ -125,7 +129,7 @@ pub fn set_folder(folder: PathBuf) {
  pub fn pick_folder(ctx: &egui::Context) {
      let ctx = ctx.clone();
      std::thread::spawn(move || {
@@ -419,11 +473,12 @@ index 7ad06c7..135a8b1 100644
              ctx.request_repaint();
          }
 diff --git a/src/main.rs b/src/main.rs
-index 01ae921..2ef25b0 100644
+index 01ae921..7b2260c 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,5 +1,8 @@
- #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
++#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
  
 +#[cfg(target_os = "android")]
 +#[path = "android/filedialog.rs"]
@@ -460,6 +515,96 @@ index 01ae921..2ef25b0 100644
  mod turnstile;
  mod ui;
  mod update;
+@@ -64,7 +72,40 @@ use crossbeam_channel::unbounded;
+ pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
+ pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
+ 
++#[cfg(not(target_os = "android"))]
+ fn main() -> eframe::Result {
++    run()
++}
++
++/// Where the app keeps its files on Android (the app's private `files` folder), set once in
++/// `android_main` because the folder is only known through the activity.
++#[cfg(target_os = "android")]
++static ANDROID_DATA: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
++
++/// Android entry point: the activity (android-activity glue) calls this on its own thread.
++#[cfg(target_os = "android")]
++#[unsafe(no_mangle)]
++fn android_main(app: winit::platform::android::activity::AndroidApp) {
++    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
++    let internal = app.internal_data_path().unwrap_or_else(std::env::temp_dir);
++    // The app's folder on shared storage (Android/data/<package>/files): reachable from a file
++    // manager, so a crash report can be read without a computer.
++    let external = app.external_data_path().unwrap_or_else(|| internal.clone());
++    let _ = std::fs::create_dir_all(&internal);
++    let _ = std::fs::create_dir_all(&external);
++    let _ = ANDROID_DATA.set(internal);
++    let crash = external.join("seven-crash.txt");
++    std::panic::set_hook(Box::new(move |info| {
++        let report = format!("{info}\n\n{}", std::backtrace::Backtrace::force_capture());
++        log::error!("panic: {report}");
++        let _ = std::fs::write(&crash, report);
++    }));
++    if let Err(err) = run(app) {
++        log::error!("Seven stopped: {err}");
++    }
++}
++
++fn run(#[cfg(target_os = "android")] android_app: winit::platform::android::activity::AndroidApp) -> eframe::Result {
+     // Child-process modes for the webview windows (see login.rs / turnstile.rs).
+     let mut args = std::env::args_os().skip(1);
+     if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
+@@ -108,7 +149,11 @@ fn main() -> eframe::Result {
+     if let Some(link) = link {
+         deeplink::push(link);
+     }
++    // Android logs through logcat (set up in `android_main`) and has no log file.
++    #[cfg(not(target_os = "android"))]
+     init_logging();
++    #[cfg(target_os = "android")]
++    LOG_FIXED.store(true, std::sync::atomic::Ordering::Relaxed);
+     guard_settings(&data_dir());
+     update::clean_portable();
+     stream::init_dev_hooks();
+@@ -129,8 +174,13 @@ fn main() -> eframe::Result {
+         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
+     }
+     let renderer = renderer::init(&data_dir());
++    // Android draws with OpenGL ES (the wgpu backend is not built for it).
++    #[cfg(target_os = "android")]
++    let renderer = renderer::Renderer::OpenGl;
+     let options = eframe::NativeOptions {
+         viewport,
++        #[cfg(target_os = "android")]
++        android_app: Some(android_app),
+         #[cfg(target_os = "linux")]
+         event_loop_builder: if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
+             && std::env::var_os("BITCHORD_NATIVE_WAYLAND").is_none()
+@@ -445,12 +495,22 @@ fn data_dir() -> std::path::PathBuf {
+     if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
+         return d.into();
+     }
++    #[cfg(target_os = "android")]
++    if let Some(dir) = ANDROID_DATA.get() {
++        return dir.clone();
++    }
++    #[cfg(not(target_os = "android"))]
+     if let Some(dir) = update::portable_dir() {
+         return dir.join("data");
+     }
++    #[cfg(target_os = "android")]
++    return std::env::temp_dir().join("seven");
++    #[cfg(not(target_os = "android"))]
++    {
+     static MOVED: std::sync::Once = std::sync::Once::new();
+     MOVED.call_once(move_old_data_dir);
+     directories::ProjectDirs::from("", "", APP_FOLDER).expect("no home directory").data_dir().to_path_buf()
++    }
+ }
+ 
+ /// The folder name under the user's app data (the folder is called "Seven Music").
 diff --git a/src/proxy.rs b/src/proxy.rs
 index 93427e6..b913928 100644
 --- a/src/proxy.rs
