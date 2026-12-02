@@ -1,22 +1,8 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index d532173..b171ef3 100644
+index d532173..1f269ec 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -5,6 +5,13 @@ edition = "2024"
- license = "GPL-3.0-only"
- repository = "https://github.com/jackychan4891/BitChord-PC-Continued"
- description = "Seven: a native music player"
-+# Android builds the app as a library (the activity loads it); there is no executable.
-+autobins = false
-+
-+[lib]
-+name = "bitchord"
-+path = "src/main.rs"
-+crate-type = ["cdylib"]
- 
- [dependencies]
- anyhow = "1.0.104"
-@@ -12,9 +19,8 @@ base64 = "0.22.1"
+@@ -12,9 +12,8 @@ base64 = "0.22.1"
  bytes = "1.12.1"
  crossbeam-channel = "0.5.17"
  directories = "6.0.0"
@@ -27,7 +13,7 @@ index d532173..b171ef3 100644
  egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
  futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
  egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
-@@ -28,12 +34,12 @@ memmap2 = "0.9.11"
+@@ -28,12 +27,12 @@ memmap2 = "0.9.11"
  raw-window-handle = "0.6"
  # The one client that can also speak rustls is Genius's (lyrics.rs): its bot filter scores
  # the TLS handshake itself, and the system stack's signature is refused.
@@ -42,7 +28,7 @@ index d532173..b171ef3 100644
  # Reading app.ron the way eframe does, to tell a good copy from a broken one (main.rs).
  ron = "0.12"
  roxmltree = "0.21.1"
-@@ -43,15 +49,11 @@ sha1 = "0.10.7"
+@@ -43,15 +42,11 @@ sha1 = "0.10.7"
  sha2 = "0.10.9"
  hmac = "0.12.1"
  serde_json = "1.0.151"
@@ -60,7 +46,7 @@ index d532173..b171ef3 100644
  mp4ameta = "0.13.0"
  md-5 = "0.10"
  unicode-normalization = "0.1.26"
-@@ -59,9 +61,22 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "i
+@@ -59,9 +54,21 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "i
  rusty-opus = "1.0.2"
  unicode-bidi = "0.3"
  
@@ -79,47 +65,10 @@ index d532173..b171ef3 100644
 +[target.'cfg(target_os = "android")'.dependencies]
 +winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 +android_logger = "0.14"
-+jni = "0.21"
 +
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
-@@ -101,5 +116,35 @@ panic = "unwind"
- [profile.dev.package."*"]
- opt-level = 2
- 
-+[profile.dev]
-+# The debug APK is the one that gets built for now: egui is unusably slow at opt-level 0,
-+# and debug info would make the APK huge.
-+opt-level = 2
-+debug = false
-+# egui paints red "First use of widget ID" boxes over the screen when debug assertions are on;
-+# the debug-signed APK is meant to be used, not debugged.
-+debug-assertions = false
-+overflow-checks = false
-+
-+[package.metadata.android]
-+package = "my.sevenboy.seven"
-+build_targets = ["aarch64-linux-android"]
-+# Launcher icons are generated into `res` by the workflow from icon.png.
-+resources = "res"
-+
-+[[package.metadata.android.uses_permission]]
-+name = "android.permission.INTERNET"
-+
-+[[package.metadata.android.uses_permission]]
-+name = "android.permission.ACCESS_NETWORK_STATE"
-+
-+[package.metadata.android.sdk]
-+min_sdk_version = 26
-+target_sdk_version = 34
-+
-+[package.metadata.android.application]
-+label = "Seven Music"
-+icon = "@mipmap/ic_launcher"
-+
- [build-dependencies]
- winresource = "0.1.31"
 diff --git a/src/android/discord.rs b/src/android/discord.rs
 new file mode 100644
 index 0000000..e7e6562
@@ -327,182 +276,16 @@ index 0000000..ba8c7a7
 +        None
 +    }
 +}
-diff --git a/src/android/layout.rs b/src/android/layout.rs
-new file mode 100644
-index 0000000..d24512d
---- /dev/null
-+++ b/src/android/layout.rs
-@@ -0,0 +1,153 @@
-+//! Android: keep the app clear of the status bar, navigation bar and display cutout, and
-+//! scale the desktop layout down so it fits a phone's screen. Both happen in
-+//! `ui::App::raw_input_hook`, before egui lays out a frame.
-+
-+use std::sync::Mutex;
-+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-+use std::time::{Duration, Instant};
-+
-+use eframe::egui;
-+
-+static VM: AtomicUsize = AtomicUsize::new(0);
-+static ACTIVITY: AtomicUsize = AtomicUsize::new(0);
-+/// The bars' sizes in physical pixels: left, top, right, bottom.
-+static INSETS: Mutex<[i32; 4]> = Mutex::new([0; 4]);
-+static LAST_QUERY: Mutex<Option<Instant>> = Mutex::new(None);
-+/// True while the phone is held upright (the window is taller than it is wide).
-+static PORTRAIT: AtomicBool = AtomicBool::new(false);
-+
-+/// The smallest window height the desktop layout is designed for, in dp.
-+const DESIGN_HEIGHT: f32 = 480.0;
-+/// The smallest scale the interface is shrunk to (below this the text is too small to read).
-+const MIN_SCALE: f32 = 0.75;
-+/// The scale of the upright (portrait) layout, which is built for a phone's width.
-+const PORTRAIT_SCALE: f32 = 1.0;
-+
-+/// Whether the phone is held upright: the layout then switches to the phone one (tab bar at
-+/// the bottom, one column) instead of the desktop one.
-+pub fn portrait() -> bool {
-+    PORTRAIT.load(Relaxed)
-+}
-+
-+/// Send the app to the background, like pressing Home (what Back does on the first screen).
-+pub fn minimize() {
-+    let (vm, activity) = (VM.load(Relaxed), ACTIVITY.load(Relaxed));
-+    if vm == 0 || activity == 0 {
-+        return;
-+    }
-+    // SAFETY: both pointers come from the running activity and stay valid for the process.
-+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }) else { return };
-+    let Ok(mut env) = vm.attach_current_thread() else { return };
-+    let activity = unsafe { jni::objects::JObject::from_raw(activity as jni::sys::jobject) };
-+    let result = env.call_method(&activity, "moveTaskToBack", "(Z)Z", &[jni::objects::JValue::Bool(1)]);
-+    if result.is_err() {
-+        let _ = env.exception_clear();
-+    }
-+}
-+
-+static APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> = std::sync::OnceLock::new();
-+
-+/// The running activity's handle (for work that has to run on the Java main thread).
-+pub fn app() -> Option<&'static winit::platform::android::activity::AndroidApp> {
-+    APP.get()
-+}
-+
-+/// The system bars' sizes in points (at the current zoom): left, top, right, bottom.
-+pub fn inset_pts(ctx: &egui::Context) -> [f32; 4] {
-+    let ppp = ctx.pixels_per_point().max(0.1);
-+    INSETS.lock().unwrap().map(|px| px as f32 / ppp)
-+}
-+
-+/// `rect` grown over the system bars, so a background can run behind them (the app's own
-+/// screen rectangle stops at the bars; this is the whole window).
-+pub fn bleed(ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
-+    let [l, t, r, b] = inset_pts(ctx);
-+    egui::Rect::from_min_max(egui::pos2(rect.left() - l, rect.top() - t), egui::pos2(rect.right() + r, rect.bottom() + b))
-+}
-+
-+/// The JavaVM and activity pointers, as numbers (0 before `init`).
-+pub fn raw() -> (usize, usize) {
-+    (VM.load(Relaxed), ACTIVITY.load(Relaxed))
-+}
-+
-+/// The system bars' sizes in physical pixels: left, top, right, bottom.
-+pub fn insets() -> [i32; 4] {
-+    *INSETS.lock().unwrap()
-+}
-+
-+/// Remember the activity so the system bars can be measured later.
-+pub fn init(app: &winit::platform::android::activity::AndroidApp) {
-+    let _ = APP.set(app.clone());
-+    VM.store(app.vm_as_ptr() as usize, Relaxed);
-+    ACTIVITY.store(app.activity_as_ptr() as usize, Relaxed);
-+}
-+
-+fn read(env: &mut jni::JNIEnv, activity: &jni::objects::JObject) -> jni::errors::Result<Option<[i32; 4]>> {
-+    let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
-+    let decor = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
-+    let insets = env.call_method(&decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[])?.l()?;
-+    // Null until the window is attached.
-+    if insets.is_null() {
-+        return Ok(None);
-+    }
-+    let mut out = [0; 4];
-+    for (slot, name) in ["getSystemWindowInsetLeft", "getSystemWindowInsetTop", "getSystemWindowInsetRight", "getSystemWindowInsetBottom"].into_iter().enumerate() {
-+        out[slot] = env.call_method(&insets, name, "()I", &[])?.i()?;
-+    }
-+    Ok(Some(out))
-+}
-+
-+fn query() -> Option<[i32; 4]> {
-+    let (vm, activity) = (VM.load(Relaxed), ACTIVITY.load(Relaxed));
-+    if vm == 0 || activity == 0 {
-+        return None;
-+    }
-+    // SAFETY: both pointers come from the running activity and stay valid for the process.
-+    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.ok()?;
-+    let mut env = vm.attach_current_thread().ok()?;
-+    let activity = unsafe { jni::objects::JObject::from_raw(activity as jni::sys::jobject) };
-+    match read(&mut env, &activity) {
-+        Ok(insets) => insets,
-+        Err(err) => {
-+            log::warn!("window insets unavailable: {err}");
-+            let _ = env.exception_clear();
-+            None
-+        }
-+    }
-+}
-+
-+pub fn apply(ctx: &egui::Context, raw: &mut egui::RawInput) {
-+    let Some(full) = raw.screen_rect else { return };
-+    {
-+        let mut last = LAST_QUERY.lock().unwrap();
-+        if last.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
-+            *last = Some(Instant::now());
-+            if let Some(insets) = query() {
-+                *INSETS.lock().unwrap() = insets;
-+            }
-+        }
-+    }
-+    let [left, top, right, bottom] = *INSETS.lock().unwrap();
-+    let ppp = ctx.pixels_per_point().max(0.1);
-+    let pts = |px: i32| px as f32 / ppp;
-+    let rect = egui::Rect::from_min_max(
-+        egui::pos2(full.min.x + pts(left), full.min.y + pts(top)),
-+        egui::pos2(full.max.x - pts(right), full.max.y - pts(bottom)),
-+    );
-+    raw.screen_rect = Some(rect);
-+
-+    // dp = the window in the phone's own units. The window's size in points shrinks as the zoom
-+    // grows, so the dp are the points times the zoom (not divided by it, which made the zoom
-+    // chase its own tail and the screen flicker between two sizes).
-+    let zoom = ctx.zoom_factor();
-+    let dp = rect.size() * zoom;
-+    let upright = dp.x < dp.y;
-+    PORTRAIT.store(upright, Relaxed);
-+    // Landscape: the desktop layout wants about 480 of height, and a landscape phone has less,
-+    // so draw everything a little smaller there. Upright: the phone layout at a fixed scale.
-+    let want = if upright { PORTRAIT_SCALE } else { (dp.y / DESIGN_HEIGHT).clamp(MIN_SCALE, 1.0) };
-+    if (want - zoom).abs() > 0.01 {
-+        ctx.set_zoom_factor(want);
-+        ctx.request_repaint();
-+    }
-+}
 diff --git a/src/android/login.rs b/src/android/login.rs
 new file mode 100644
-index 0000000..e035a01
+index 0000000..e9171ec
 --- /dev/null
 +++ b/src/android/login.rs
-@@ -0,0 +1,237 @@
-+//! Android sign-in: a real WebView laid over the app (made through JNI, on the Java main
-+//! thread), with the session cookies read back from Android's `CookieManager` once the flow
-+//! has signed in. Back closes it (see `dismiss`).
+@@ -0,0 +1,35 @@
++//! Android stub for the sign-in windows. The real thing (a WebView through JNI) is stage 3;
++//! until then signing in reports that it is not available yet.
 +
 +use std::path::PathBuf;
-+use std::sync::Mutex;
-+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-+use std::time::{Duration, Instant};
-+
-+use jni::JNIEnv;
-+use jni::objects::{GlobalRef, JObject, JString, JValue};
 +
 +/// Which sign-in.
 +#[derive(Clone, Copy)]
@@ -511,31 +294,6 @@ index 0000000..e035a01
 +    Google,
 +    /// open.spotify.com, for the Spotify transfer.
 +    Spotify,
-+}
-+
-+impl Site {
-+    fn start(self) -> &'static str {
-+        match self {
-+            Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F",
-+            Site::Spotify => "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
-+        }
-+    }
-+
-+    /// Where the flow lands once signed in; its cookies are the session.
-+    fn home(self) -> &'static str {
-+        match self {
-+            Site::Google => "https://music.youtube.com/",
-+            Site::Spotify => "https://open.spotify.com/",
-+        }
-+    }
-+
-+    /// The cookie that only a signed-in session has.
-+    fn session_cookie(self) -> &'static str {
-+        match self {
-+            Site::Google => "SAPISID",
-+            Site::Spotify => "sp_dc",
-+        }
-+    }
 +}
 +
 +pub enum Outcome {
@@ -549,185 +307,15 @@ index 0000000..e035a01
 +pub const FLAG: &str = "--login";
 +pub const SPOTIFY_FLAG: &str = "--login-spotify";
 +
-+/// A plain Chrome user agent: Google refuses to sign in inside a page that says it is an
-+/// embedded WebView (the `; wv` in the default one).
-+const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
-+
-+/// The sign-in view while it is on screen: the frame laid over the app, and the WebView in it.
-+static OPEN: Mutex<Option<(GlobalRef, GlobalRef)>> = Mutex::new(None);
-+/// Set by Back: the waiting thread closes the view and reports `Cancelled`.
-+static CANCEL: AtomicBool = AtomicBool::new(false);
-+
-+/// Back was pressed: close the sign-in view if it is up. True when it was (Back is used up).
-+pub fn dismiss() -> bool {
-+    if OPEN.lock().unwrap().is_some() {
-+        CANCEL.store(true, SeqCst);
-+        true
-+    } else {
-+        false
-+    }
-+}
-+
-+/// Run `f` with a JNI environment for the current thread.
-+fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
-+    let (vm, _) = crate::layout::raw();
-+    if vm == 0 {
-+        return Err("the activity is not ready".to_owned());
-+    }
-+    // SAFETY: the pointer comes from the running activity and stays valid for the process.
-+    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
-+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
-+    match f(&mut env) {
-+        Ok(v) => Ok(v),
-+        Err(e) => {
-+            let _ = env.exception_clear();
-+            Err(e.to_string())
-+        }
-+    }
-+}
-+
-+/// On the Java main thread: build the WebView, lay it over the app and load the sign-in page.
-+fn build(env: &mut JNIEnv, site: Site) -> jni::errors::Result<(GlobalRef, GlobalRef)> {
-+    let (_, activity) = crate::layout::raw();
-+    // SAFETY: the activity pointer stays valid for the process.
-+    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
-+    let webview = env.new_object("android/webkit/WebView", "(Landroid/content/Context;)V", &[JValue::Object(&activity)])?;
-+    let settings = env.call_method(&webview, "getSettings", "()Landroid/webkit/WebSettings;", &[])?.l()?;
-+    env.call_method(&settings, "setJavaScriptEnabled", "(Z)V", &[JValue::Bool(1)])?;
-+    env.call_method(&settings, "setDomStorageEnabled", "(Z)V", &[JValue::Bool(1)])?;
-+    let ua = env.new_string(USER_AGENT)?;
-+    env.call_method(&settings, "setUserAgentString", "(Ljava/lang/String;)V", &[JValue::Object(&ua)])?;
-+    let cookies = env.call_static_method("android/webkit/CookieManager", "getInstance", "()Landroid/webkit/CookieManager;", &[])?.l()?;
-+    env.call_method(&cookies, "setAcceptCookie", "(Z)V", &[JValue::Bool(1)])?;
-+    env.call_method(&cookies, "setAcceptThirdPartyCookies", "(Landroid/webkit/WebView;Z)V", &[JValue::Object(&webview), JValue::Bool(1)])?;
-+    // The plain client keeps every redirect inside the view (without one they open the browser).
-+    let client = env.new_object("android/webkit/WebViewClient", "()V", &[])?;
-+    env.call_method(&webview, "setWebViewClient", "(Landroid/webkit/WebViewClient;)V", &[JValue::Object(&client)])?;
-+
-+    // A black frame the size of the window, padded clear of the status and navigation bars.
-+    let frame = env.new_object("android/widget/FrameLayout", "(Landroid/content/Context;)V", &[JValue::Object(&activity)])?;
-+    env.call_method(&frame, "setBackgroundColor", "(I)V", &[JValue::Int(0xFF00_0000u32 as i32)])?;
-+    let [l, t, r, b] = crate::layout::insets();
-+    env.call_method(&frame, "setPadding", "(IIII)V", &[JValue::Int(l), JValue::Int(t), JValue::Int(r), JValue::Int(b)])?;
-+    let fill = env.new_object("android/view/ViewGroup$LayoutParams", "(II)V", &[JValue::Int(-1), JValue::Int(-1)])?;
-+    env.call_method(&frame, "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", &[JValue::Object(&webview), JValue::Object(&fill)])?;
-+    let fill = env.new_object("android/view/ViewGroup$LayoutParams", "(II)V", &[JValue::Int(-1), JValue::Int(-1)])?;
-+    env.call_method(&activity, "addContentView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", &[JValue::Object(&frame), JValue::Object(&fill)])?;
-+    let url = env.new_string(site.start())?;
-+    env.call_method(&webview, "loadUrl", "(Ljava/lang/String;)V", &[JValue::Object(&url)])?;
-+    Ok((env.new_global_ref(&frame)?, env.new_global_ref(&webview)?))
-+}
-+
-+/// The cookies the browser would send to `url`, as a `Cookie` header value (none: no cookies).
-+fn cookie_header(url: &str) -> Result<Option<String>, String> {
-+    with_env(|env| {
-+        let cookies = env.call_static_method("android/webkit/CookieManager", "getInstance", "()Landroid/webkit/CookieManager;", &[])?.l()?;
-+        let url = env.new_string(url)?;
-+        let got = env.call_method(&cookies, "getCookie", "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::Object(&url)])?.l()?;
-+        if got.is_null() {
-+            return Ok(None);
-+        }
-+        let text: String = env.get_string(&JString::from(got))?.into();
-+        Ok(Some(text))
-+    })
-+}
-+
-+/// Wait until the session cookie shows up (signed in), Back is pressed, or too long has passed.
-+fn wait(site: Site) -> Outcome {
-+    let started = Instant::now();
-+    let mut seen = 0;
-+    loop {
-+        if CANCEL.load(SeqCst) || started.elapsed() > Duration::from_secs(900) {
-+            return Outcome::Cancelled;
-+        }
-+        match cookie_header(site.home()) {
-+            Ok(Some(header)) => {
-+                let name = site.session_cookie();
-+                let session = header.split(';').map(str::trim).find_map(|c| c.strip_prefix(name).and_then(|rest| rest.strip_prefix('=')));
-+                if let Some(value) = session {
-+                    // Twice running, so the rest of the cookies have landed too.
-+                    seen += 1;
-+                    if seen >= 2 {
-+                        return Outcome::Cookie(match site {
-+                            Site::Spotify => value.to_owned(),
-+                            Site::Google => header.clone(),
-+                        });
-+                    }
-+                } else {
-+                    seen = 0;
-+                }
-+            }
-+            Ok(None) => seen = 0,
-+            Err(e) => return Outcome::Failed(format!("could not read cookies: {e}")),
-+        }
-+        std::thread::sleep(Duration::from_millis(400));
-+    }
-+}
-+
-+/// Take the sign-in view down and forget what it signed in (the app keeps its own copy).
-+fn close() {
-+    let Some((frame, web)) = OPEN.lock().unwrap().take() else { return };
-+    let Some(app) = crate::layout::app() else { return };
-+    app.run_on_java_main_thread(Box::new(move || {
-+        let result = with_env(|env| {
-+            let parent = env.call_method(&frame, "getParent", "()Landroid/view/ViewParent;", &[])?.l()?;
-+            if !parent.is_null() {
-+                env.call_method(&parent, "removeView", "(Landroid/view/View;)V", &[JValue::Object(&frame)])?;
-+            }
-+            env.call_method(&web, "destroy", "()V", &[])?;
-+            let cookies = env.call_static_method("android/webkit/CookieManager", "getInstance", "()Landroid/webkit/CookieManager;", &[])?.l()?;
-+            env.call_method(&cookies, "removeAllCookies", "(Landroid/webkit/ValueCallback;)V", &[JValue::Object(&JObject::null())])?;
-+            Ok(())
-+        });
-+        if let Err(e) = result {
-+            log::warn!("closing the sign-in view failed: {e}");
-+        }
-+    }));
-+}
-+
-+/// Show the sign-in view; `done` is called exactly once.
-+pub fn spawn(site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
-+    if OPEN.lock().unwrap().is_some() {
-+        done(Outcome::Cancelled);
-+        return;
-+    }
-+    let Some(app) = crate::layout::app() else {
-+        done(Outcome::Failed("the activity is not ready".to_owned()));
-+        return;
-+    };
-+    CANCEL.store(false, SeqCst);
-+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
-+    app.run_on_java_main_thread(Box::new(move || {
-+        let made = with_env(|env| build(env, site)).map(|pair| {
-+            *OPEN.lock().unwrap() = Some(pair);
-+        });
-+        let _ = tx.send(made);
-+    }));
-+    std::thread::Builder::new()
-+        .name("login".into())
-+        .spawn(move || {
-+            match rx.recv_timeout(Duration::from_secs(10)) {
-+                Ok(Ok(())) => {}
-+                Ok(Err(e)) => return done(Outcome::Failed(format!("could not open the sign-in view: {e}"))),
-+                Err(_) => return done(Outcome::Failed("the sign-in view did not open in time".to_owned())),
-+            }
-+            let outcome = wait(site);
-+            close();
-+            done(outcome);
-+        })
-+        .expect("spawn login thread");
++pub fn spawn(_site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
++    done(Outcome::Failed("Sign-in is not available on Android yet".to_owned()));
 +}
 +
 +pub fn child_main(_site: Site, _profile_dir: PathBuf) {}
 +
-+/// Delete the sign-in leftovers so the next sign-in starts fresh.
++/// Delete the webview profile so the next sign-in starts fresh.
 +pub fn forget(profile_dir: &std::path::Path) {
 +    let _ = std::fs::remove_dir_all(profile_dir);
-+    let _ = with_env(|env| {
-+        let cookies = env.call_static_method("android/webkit/CookieManager", "getInstance", "()Landroid/webkit/CookieManager;", &[])?.l()?;
-+        env.call_method(&cookies, "removeAllCookies", "(Landroid/webkit/ValueCallback;)V", &[JValue::Object(&JObject::null())])?;
-+        Ok(())
-+    });
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
@@ -818,21 +406,10 @@ index 0000000..2bb3a33
 +
 +pub fn child_main(_profile_dir: PathBuf) {}
 diff --git a/src/downloads.rs b/src/downloads.rs
-index 7ad06c7..96f8b7e 100644
+index 7ad06c7..135a8b1 100644
 --- a/src/downloads.rs
 +++ b/src/downloads.rs
-@@ -49,6 +49,10 @@ pub fn default_folder() -> PathBuf {
- }
- 
- fn music_dir() -> PathBuf {
-+    // Android has no user folders for the `directories` crate: keep downloads in the app's own folder.
-+    #[cfg(target_os = "android")]
-+    return crate::data_dir().join("Music");
-+    #[cfg(not(target_os = "android"))]
-     directories::UserDirs::new()
-         .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
-         .unwrap_or_else(|| PathBuf::from("."))
-@@ -125,7 +129,7 @@ pub fn set_folder(folder: PathBuf) {
+@@ -125,7 +125,7 @@ pub fn set_folder(folder: PathBuf) {
  pub fn pick_folder(ctx: &egui::Context) {
      let ctx = ctx.clone();
      std::thread::spawn(move || {
@@ -842,23 +419,19 @@ index 7ad06c7..96f8b7e 100644
              ctx.request_repaint();
          }
 diff --git a/src/main.rs b/src/main.rs
-index 01ae921..23e3404 100644
+index 01ae921..2ef25b0 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -1,5 +1,11 @@
--#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+@@ -1,5 +1,8 @@
+ #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
  
 +#[cfg(target_os = "android")]
 +#[path = "android/filedialog.rs"]
 +mod filedialog;
-+#[cfg(target_os = "android")]
-+#[path = "android/layout.rs"]
-+mod layout;
  mod appicon;
  mod apple;
  mod album_logo;
-@@ -19,6 +25,7 @@ mod bestpart;
+@@ -19,6 +22,7 @@ mod bestpart;
  mod bidi;
  mod cache;
  mod deeplink;
@@ -866,7 +439,7 @@ index 01ae921..23e3404 100644
  mod discord;
  mod dash;
  mod downloads;
-@@ -29,8 +36,10 @@ mod innertube;
+@@ -29,8 +33,10 @@ mod innertube;
  mod jsc;
  mod lastfm;
  mod localpl;
@@ -877,7 +450,7 @@ index 01ae921..23e3404 100644
  mod media;
  mod model;
  mod motion;
-@@ -44,7 +53,9 @@ mod sysvol;
+@@ -44,7 +50,9 @@ mod sysvol;
  mod theme;
  mod transfer;
  mod translate;
@@ -887,97 +460,6 @@ index 01ae921..23e3404 100644
  mod turnstile;
  mod ui;
  mod update;
-@@ -64,7 +75,41 @@ use crossbeam_channel::unbounded;
- pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
- pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
- 
-+#[cfg(not(target_os = "android"))]
- fn main() -> eframe::Result {
-+    run()
-+}
-+
-+/// Where the app keeps its files on Android (the app's private `files` folder), set once in
-+/// `android_main` because the folder is only known through the activity.
-+#[cfg(target_os = "android")]
-+static ANDROID_DATA: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-+
-+/// Android entry point: the activity (android-activity glue) calls this on its own thread.
-+#[cfg(target_os = "android")]
-+#[unsafe(no_mangle)]
-+fn android_main(app: winit::platform::android::activity::AndroidApp) {
-+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
-+    let internal = app.internal_data_path().unwrap_or_else(std::env::temp_dir);
-+    // The app's folder on shared storage (Android/data/<package>/files): reachable from a file
-+    // manager, so a crash report can be read without a computer.
-+    let external = app.external_data_path().unwrap_or_else(|| internal.clone());
-+    let _ = std::fs::create_dir_all(&internal);
-+    let _ = std::fs::create_dir_all(&external);
-+    let _ = ANDROID_DATA.set(internal);
-+    layout::init(&app);
-+    let crash = external.join("seven-crash.txt");
-+    std::panic::set_hook(Box::new(move |info| {
-+        let report = format!("{info}\n\n{}", std::backtrace::Backtrace::force_capture());
-+        log::error!("panic: {report}");
-+        let _ = std::fs::write(&crash, report);
-+    }));
-+    if let Err(err) = run(app) {
-+        log::error!("Seven stopped: {err}");
-+    }
-+}
-+
-+fn run(#[cfg(target_os = "android")] android_app: winit::platform::android::activity::AndroidApp) -> eframe::Result {
-     // Child-process modes for the webview windows (see login.rs / turnstile.rs).
-     let mut args = std::env::args_os().skip(1);
-     if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-@@ -108,7 +153,11 @@ fn main() -> eframe::Result {
-     if let Some(link) = link {
-         deeplink::push(link);
-     }
-+    // Android logs through logcat (set up in `android_main`) and has no log file.
-+    #[cfg(not(target_os = "android"))]
-     init_logging();
-+    #[cfg(target_os = "android")]
-+    LOG_FIXED.store(true, std::sync::atomic::Ordering::Relaxed);
-     guard_settings(&data_dir());
-     update::clean_portable();
-     stream::init_dev_hooks();
-@@ -129,8 +178,13 @@ fn main() -> eframe::Result {
-         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
-     }
-     let renderer = renderer::init(&data_dir());
-+    // Android draws with OpenGL ES (the wgpu backend is not built for it).
-+    #[cfg(target_os = "android")]
-+    let renderer = renderer::Renderer::OpenGl;
-     let options = eframe::NativeOptions {
-         viewport,
-+        #[cfg(target_os = "android")]
-+        android_app: Some(android_app),
-         #[cfg(target_os = "linux")]
-         event_loop_builder: if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
-             && std::env::var_os("BITCHORD_NATIVE_WAYLAND").is_none()
-@@ -445,12 +499,22 @@ fn data_dir() -> std::path::PathBuf {
-     if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
-         return d.into();
-     }
-+    #[cfg(target_os = "android")]
-+    if let Some(dir) = ANDROID_DATA.get() {
-+        return dir.clone();
-+    }
-+    #[cfg(not(target_os = "android"))]
-     if let Some(dir) = update::portable_dir() {
-         return dir.join("data");
-     }
-+    #[cfg(target_os = "android")]
-+    return std::env::temp_dir().join("seven");
-+    #[cfg(not(target_os = "android"))]
-+    {
-     static MOVED: std::sync::Once = std::sync::Once::new();
-     MOVED.call_once(move_old_data_dir);
-     directories::ProjectDirs::from("", "", APP_FOLDER).expect("no home directory").data_dir().to_path_buf()
-+    }
- }
- 
- /// The folder name under the user's app data (the folder is called "Seven Music").
 diff --git a/src/proxy.rs b/src/proxy.rs
 index 93427e6..b913928 100644
 --- a/src/proxy.rs
@@ -1016,155 +498,6 @@ index d9787e6..7d83f48 100644
          let Ok(img) = image::open(&file) else { return };
          let side = img.width().min(img.height());
          if side == 0 {
-diff --git a/src/ui/hero.rs b/src/ui/hero.rs
-index 96ef52a..bb91e6e 100644
---- a/src/ui/hero.rs
-+++ b/src/ui/hero.rs
-@@ -548,6 +548,144 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
-     }
- }
- 
-+
-+/// The upright phone's carousel (after the Android reference): the cover runs edge to edge
-+/// from the top of the screen and melts into the page at its foot, with the kicker, the title
-+/// and a Play pill over it. It turns by itself like the wide one; a swipe sideways turns it too.
-+pub fn compact(app: &mut App, ui: &mut Ui, now: f64) {
-+    let slides = slides(app);
-+    let n = slides.len();
-+    if n == 0 {
-+        return;
-+    }
-+    let ctx = ui.ctx().clone();
-+    let id = egui::Id::new("home-hero-compact");
-+    let (mut idx, mut since) = ctx.data(|d| d.get_temp::<(usize, f64)>(id)).unwrap_or((0, now));
-+    idx %= n;
-+
-+    let screen = ctx.content_rect();
-+    let h = (screen.height() * 0.56).clamp(300.0, 520.0);
-+    let (flow, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-+    // The picture bleeds past the page's side margins to the screen's edges.
-+    // The cover also runs up behind the status bar.
-+    let bar = crate::layout::inset_pts(&ctx)[1];
-+    let card = Rect::from_min_max(pos2(screen.left(), flow.top() - bar), pos2(screen.right(), flow.bottom()));
-+    let resp = ui.interact(card, id.with("card"), Sense::click());
-+
-+    // A swipe sideways: where the finger went down, and the last place it was seen.
-+    let sid = id.with("swipe");
-+    let (down, origin, at, released) = ctx.input(|i| (i.pointer.any_down(), i.pointer.press_origin(), i.pointer.latest_pos().or(i.pointer.interact_pos()), i.pointer.any_released()));
-+    let mut track: Option<(egui::Pos2, egui::Pos2)> = ctx.data(|d| d.get_temp::<Option<(egui::Pos2, egui::Pos2)>>(sid)).flatten();
-+    if down && let (Some(o), Some(p)) = (origin, at) {
-+        if track.is_none() && card.contains(o) {
-+            track = Some((o, p));
-+        } else if let Some((o0, _)) = track {
-+            track = Some((o0, p));
-+        }
-+    }
-+    let mut jump: Option<usize> = None;
-+    if released && let Some((o, p)) = track.take() {
-+        let d = p - o;
-+        if n > 1 && d.x.abs() > 60.0 && d.x.abs() > d.y.abs() * 1.5 {
-+            jump = Some((idx as i32 + if d.x < 0.0 { 1 } else { -1 }).rem_euclid(n as i32) as usize);
-+        }
-+    }
-+    ctx.data_mut(|d| d.insert_temp(sid, track));
-+    if jump.is_none() && n > 1 && !down && now - since >= EVERY {
-+        jump = Some((idx + 1) % n);
-+    }
-+    if let Some(next) = jump {
-+        idx = next;
-+        since = now;
-+    }
-+    ctx.data_mut(|d| d.insert_temp(id, (idx, since)));
-+    let s = &slides[idx];
-+
-+    // The bleed is clipped to the card's rows only; the scroll area keeps the vertical clip.
-+    let old_clip = ui.clip_rect();
-+    ui.set_clip_rect(Rect::from_min_max(pos2(card.left(), old_clip.top().min(card.top())), pos2(card.right(), old_clip.bottom())));
-+    let ground = shell::page_ground(app);
-+    if ui.is_rect_visible(card) {
-+        ui.painter().rect_filled(card, 0.0, Color32::from_gray(16));
-+        if let Some(t) = s.thumbs.last() {
-+            let url = crate::model::sized_square(&t.url, 720);
-+            let base = t.square_uv();
-+            let aspect = card.width() / card.height();
-+            // Fill the card: the square cover is cropped on its long side, around its centre.
-+            let uv = if aspect < 1.0 {
-+                Rect::from_center_size(base.center(), vec2(base.width() * aspect, base.height()))
-+            } else {
-+                Rect::from_center_size(base.center(), vec2(base.width(), base.height() / aspect))
-+            };
-+            widgets::paint_remote(ui, &url, card, 0.0, uv, Color32::WHITE);
-+        }
-+        // A little shade at the top for the mark and the portrait, and the long melt at the foot.
-+        let top_shade = Rect::from_min_max(card.min, pos2(card.right(), card.top() + bar + 110.0));
-+        shell::vgradient(ui.painter(), top_shade, Color32::from_black_alpha(150), Color32::TRANSPARENT);
-+        let fade = Rect::from_min_max(pos2(card.left(), card.top() + card.height() * 0.38), pos2(card.right(), card.bottom() + 1.0));
-+        shell::vgradient(ui.painter(), fade, Color32::TRANSPARENT, ground);
-+        shell::mark(ui, Rect::from_min_size(pos2(card.left() + 20.0, flow.top() + 14.0), vec2(40.0, 40.0)), Color32::WHITE);
-+
-+        // Words, stacked up from the Play pill.
-+        let x = card.left() + 20.0;
-+        let width = card.width() - 40.0;
-+        let play_r = Rect::from_min_size(pos2(x, card.bottom() - 22.0 - 40.0), vec2(112.0, 40.0));
-+        let (title, sub) = match &s.go {
-+            Go::Track(_) => (format!("{} - {}", s.title, s.sub), None),
-+            _ => (s.title.clone(), Some(s.sub.clone())),
-+        };
-+        let mut y = play_r.top() - 14.0;
-+        if let Some(sub) = sub {
-+            y -= 18.0;
-+            widgets::text_at(ui, pos2(x, y), &sub, theme::semibold(14.0), Color32::from_white_alpha(170), width);
-+            y -= 4.0;
-+        }
-+        y -= 34.0;
-+        widgets::text_at(ui, pos2(x, y), &title, theme::bold(27.0), Color32::WHITE, width);
-+        y -= 20.0;
-+        widgets::text_at(ui, pos2(x, y), &s.kicker, theme::semibold(14.0), Color32::from_white_alpha(190), width);
-+
-+        // Play: frosted pill; on the loaded song's slide it works the player.
-+        let running = on_the_loaded_song(app, s) && app.playing();
-+        let (glyph, label) = if running { (icon::PAUSE, "Pause") } else { (icon::PLAY, "Play") };
-+        let play_resp = ui.interact(play_r, id.with("play"), Sense::click());
-+        let pk = 1.0 - 0.04 * theme::anim_bool(&ctx, id.with("pp"), play_resp.is_pointer_button_down_on(), 0.09);
-+        let play_v = Rect::from_center_size(play_r.center(), play_r.size() * pk);
-+        ui.painter().rect_filled(play_v, 20.0, Color32::from_white_alpha(70));
-+        widgets::icon_at(ui, pos2(play_v.left() + 30.0, play_v.center().y), glyph, 18.0, Color32::WHITE);
-+        ui.painter().text(pos2(play_v.left() + 50.0, play_v.center().y), Align2::LEFT_CENTER, label, theme::semibold(16.0), Color32::WHITE);
-+
-+        // Dots at the right of the pill's row.
-+        if n > 1 {
-+            let mut dx = card.right() - 22.0;
-+            for i in (0..n).rev() {
-+                let lit = theme::anim_bool(&ctx, id.with(("dot", i)), i == idx, 0.25);
-+                let wd = 6.0 + 10.0 * lit;
-+                let r = Rect::from_min_max(pos2(dx - wd, play_r.center().y - 3.0), pos2(dx, play_r.center().y + 3.0));
-+                ui.painter().rect_filled(r, 3.0, Color32::from_white_alpha((90.0 + 140.0 * lit) as u8));
-+                dx -= wd + 6.0;
-+            }
-+        }
-+        if play_resp.clicked() {
-+            app.actions.push(match &s.go {
-+                Go::Track(_) if on_the_loaded_song(app, s) => Action::TogglePlay,
-+                Go::Track(t) => Action::Play(vec![t.clone()], 0),
-+                Go::Collection(t) => Action::PlayCollection(t.clone(), false),
-+                Go::Open(t) => Action::Open(t.clone()),
-+            });
-+        } else if resp.clicked() {
-+            match &s.go {
-+                Go::Collection(t) | Go::Open(t) => app.actions.push(Action::Open(t.clone())),
-+                Go::Track(_) => app.actions.push(Action::OpenNowPlaying(true)),
-+            }
-+        }
-+    }
-+    ui.set_clip_rect(old_clip);
-+    // Wake for the next slide (or the finger's swipe), not four times a second.
-+    let until_next = if n > 1 { (EVERY - (now - since)).clamp(0.05, 1.0) } else { 1.0 };
-+    ctx.request_repaint_after(Duration::from_secs_f64(until_next));
-+}
-+
- /// Whom Home greets: the name set in Settings, else the first word of the signed-in
- /// account's name, else nobody.
- fn who(app: &App) -> String {
 diff --git a/src/ui/lyrics_share.rs b/src/ui/lyrics_share.rs
 index 8425182..616e1e4 100644
 --- a/src/ui/lyrics_share.rs
@@ -1179,7 +512,7 @@ index 8425182..616e1e4 100644
                  None => Ok(None),
                  Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index b5aeb32..cbc1417 100644
+index b5aeb32..becd783 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -44,7 +44,7 @@ use std::time::Duration;
@@ -1191,298 +524,11 @@ index b5aeb32..cbc1417 100644
  
  use crate::audio::{AudioEvent, AudioHandle};
  use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
-@@ -1764,6 +1764,24 @@ impl App {
-         self.page_loaded();
-     }
- 
-+    /// Android's own Back (the gesture or the navigation bar's button): close what is open,
-+    /// then step back through the pages, and from the first screen send the app to the
-+    /// background the way every other app does.
-+    fn android_back(&mut self) {
-+        if crate::login::dismiss() {
-+            return;
-+        }
-+        if self.queue_open {
-+            self.queue_open = false;
-+        } else if self.lyrics_open && !self.np_open {
-+            self.lyrics_open = false;
-+        } else if self.np_open || !self.back.is_empty() {
-+            self.nav_back();
-+        } else {
-+            crate::layout::minimize();
-+        }
-+    }
-+
-     fn nav_back(&mut self) {
-         if self.np_open {
-             self.np_open = false;
-@@ -2244,7 +2262,8 @@ impl App {
-     /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
-     /// edge on, and a little more for its shadow.
-     fn bar_height(&self) -> f32 {
--        78.0
-+        // Upright phone: the player pill stands above the tab bar, both at the bottom.
-+        if crate::layout::portrait() { tabbar::COMPACT_STACK } else { 78.0 }
-     }
- 
-     fn toast(&mut self, msg: impl Into<String>) {
-@@ -2553,7 +2572,9 @@ impl eframe::App for App {
-         // Once now playing has slid all the way up it hides everything but the player
-         // bar, so the pages and the full-screen background under it aren't drawn.
-         let covered = !self.fullscreen && np >= 1.0;
--        let bar_strip = egui::Rect::from_min_max(egui::pos2(screen.left(), screen.bottom() - self.bar_height()), screen.max);
-+        // The window as the background sees it: running on behind the system bars.
-+        let full_screen = crate::layout::bleed(&ctx, screen);
-+        let bar_strip = egui::Rect::from_min_max(egui::pos2(full_screen.left(), screen.bottom() - self.bar_height()), full_screen.max);
-         titlebar::set_fullscreen(&ctx, self.fullscreen);
-         // The mini player, or nothing but the background while the window changes size.
-         let layout = self.mini.layout(&ctx);
-@@ -2561,7 +2582,7 @@ impl eframe::App for App {
-         // full window keeps its corners.
-         crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
-         if layout != mini::Layout::Full {
--            shell::background(self, ui, screen, now, None);
-+            shell::background(self, ui, full_screen, now, None);
-             if layout == mini::Layout::Mini {
-                 mini::strip(self, ui, now);
-                 titlebar::resize_sides(&ctx);
-@@ -2572,7 +2593,7 @@ impl eframe::App for App {
-             dev_screenshot(&ctx, now);
-             return;
-         }
--        shell::background(self, ui, screen, now, covered.then_some(bar_strip));
-+        shell::background(self, ui, full_screen, now, covered.then_some(bar_strip));
-         if !self.fullscreen && !covered {
-             // The top of the window, down to the search box's row: what's on it comes after.
-             titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2591,6 +2612,13 @@ impl eframe::App for App {
-                 });
-         }
-         if !self.fullscreen && !covered {
-+            // An upright phone gets the phone layout: no side drawers, the tab bar along the
-+            // bottom under the player pill.
-+            let compact = crate::layout::portrait();
-+            if compact {
-+                self.queue_open = false;
-+                self.lyrics_open = false;
-+            }
-             // One navigation: the tab bar floats over the page (see `tabbar`), so the
-             // main section is the whole window.
-             let section = ui.available_rect_before_wrap();
-@@ -2615,13 +2643,15 @@ impl eframe::App for App {
-             let main_right = ui.available_rect_before_wrap().right();
-             egui::CentralPanel::default()
-                 .frame(egui::Frame::new().inner_margin(egui::Margin {
--                    // The floating rail stands in the margin to the left of the page.
--                    left: tabbar::PAGE_LEFT,
-+                    // The floating rail stands in the margin to the left of the page; the phone
-+                    // layout has no rail.
-+                    left: if compact { 14 } else { tabbar::PAGE_LEFT },
-                     // The page's floating scrollbar rides the panel's right edge: the panel
-                     // reaches the window side so the bar sits flush with it.
-                     right: 0,
--                    // Room above the page for the history chevrons the sidebar used to carry.
--                    top: titlebar::top_margin(14, 42.0).saturating_add(30),
-+                    // Android has no history chevrons: the page starts near the top (the phone
-+                    // layout's Home runs right up to the status bar).
-+                    top: if compact { 0 } else { 16 },
-                     bottom: 0,
-                 }))
-                 .show(ui, |ui| {
-@@ -2632,6 +2662,7 @@ impl eframe::App for App {
-             // The player: a frosted strip over the bottom of the main section, above the
-             // pages, so their last rows fade under it instead of stopping at a seam.
-             let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
-+            // (Phone layout: the strip's player is the compact pill, see `shell::player_bar`.)
-             egui::Area::new(egui::Id::new("player-bar"))
-                 .fixed_pos(strip.min)
-                 .order(egui::Order::Middle)
-@@ -2646,7 +2677,11 @@ impl eframe::App for App {
-             let pages = theme::set_mode(&ctx, false);
-             // The logo stands on the page itself, so it follows the page's light or dark.
-             ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
--            tabbar::show(self, &ctx);
-+            if compact {
-+                tabbar::bottom(self, &ctx);
-+            } else {
-+                tabbar::show(self, &ctx);
-+            }
-             theme::set_mode(&ctx, pages);
-         }
-         if np > 0.001 {
-@@ -2696,6 +2731,20 @@ impl eframe::App for App {
-     /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
-     /// hover behaviour without touching the real mouse.
-     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-+        // Android: stay clear of the system bars and fit the layout to the phone.
-+        #[cfg(target_os = "android")]
-+        {
-+            crate::layout::apply(ctx, raw);
-+            // The system Back arrives as a browser-back key.
-+            let back = raw.events.iter().any(|e| {
-+                matches!(e, egui::Event::Key { key, physical_key, pressed: true, .. }
-+                    if *key == egui::Key::BrowserBack || *physical_key == Some(egui::Key::BrowserBack))
-+            });
-+            if back {
-+                self.android_back();
-+                ctx.request_repaint();
-+            }
-+        }
-         // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
-         if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
-             let (a, n) = v.split_once(',')?;
-diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index d5adb12..4886591 100644
---- a/src/ui/nowplaying.rs
-+++ b/src/ui/nowplaying.rs
-@@ -65,6 +65,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
-     // under it belongs to the pages it covers.
-     let full = screen;
-     let rect = full.translate(vec2(0.0, full.height() * (1.0 - t)));
-+    // The backdrop runs on behind the system bars; the player's own layout stays inside `rect`.
-+    let bg = crate::layout::bleed(ctx, rect);
-     if app.video_on && !app.clock_mode {
-         picture(app, ctx, rect);
-     }
-@@ -86,26 +88,26 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
-             if !app.fullscreen {
-                 super::titlebar::drag_area(ui, Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT)), "now-playing");
-             }
--            let painter = ui.painter_at(rect);
-+            let painter = ctx.layer_painter(ui.layer_id()).with_clip_rect(bg);
-             // Clock mode: plain black (OLED), no artwork, no scrim.
-             if app.clock_mode {
--                painter.rect_filled(rect, 0.0, Color32::BLACK);
-+                painter.rect_filled(bg, 0.0, Color32::BLACK);
-                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-                 clock_body(app, &mut child, now);
-                 return;
-             }
-             let art = matches!(b.mode, BgMode::Kawarp | BgMode::CoverStatic);
-             if let Some(clip) = picture.as_ref() {
--                fill(ui, rect, clip, Color32::WHITE);
-+                fill(ui, bg, clip, Color32::WHITE);
-             } else if b.mode == BgMode::CoverFullbleed {
-                 // The cover itself fills the screen behind a scrim. With the lyrics-only
-                 // layout on a wide window it fills the height on the left instead and
-                 // fades out toward the lyrics (reCover).
-                 let solid = look.solid();
--                painter.rect_filled(rect, 0.0, solid);
-+                painter.rect_filled(bg, 0.0, solid);
-                 if let Some(track) = app.shown() {
--                    let side_by_side = look.cover.layout == crate::preset::Layout::LyricsOnly && rect.width() >= 900.0;
--                    let area = if side_by_side { Rect::from_min_size(rect.min, Vec2::splat(rect.height())) } else { rect };
-+                    let side_by_side = look.cover.layout == crate::preset::Layout::LyricsOnly && bg.width() >= 900.0;
-+                    let area = if side_by_side { Rect::from_min_size(bg.min, Vec2::splat(bg.height())) } else { bg };
-                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-                     child.set_clip_rect(area);
-                     widgets::paint_cover_fill(&child, area, &track.thumbs, Color32::from_gray((b.np_dim.clamp(0.0, 1.0) * 255.0) as u8));
-@@ -114,12 +116,12 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
-                         super::shell::hgradient(&painter, fade, Color32::TRANSPARENT, solid);
-                     }
-                 }
--            } else if let Some(bg) = app.bg.as_ref().filter(|_| art && !app.disable_blur) {
-+            } else if let Some(art_bg) = app.bg.as_ref().filter(|_| art && !app.disable_blur) {
-                 let blend = theme::ease_in_out(((now - app.art_changed) / 1.4) as f32);
-                 let level = if app.reactive_bg && app.playing() { app.audio.status.level() * b.reactive } else { 0.0 };
--                bg.paint(
-+                art_bg.paint(
-                     &painter,
--                    rect,
-+                    bg,
-                     Params {
-                         time: app.bg_time as f32,
-                         blend,
-@@ -134,19 +136,19 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
-                 // fill here would hide the theme the window is already showing.
-                 let solid = if app.fullscreen { theme::with_alpha(look.solid(), 0.55) } else { look.solid() };
-                 if let Some(g) = &grid {
--                    paint_grid(&painter, rect, g, if app.fullscreen { 0.55 } else { 1.0 });
-+                    paint_grid(&painter, bg, g, if app.fullscreen { 0.55 } else { 1.0 });
-                 } else {
--                    painter.rect_filled(rect, 0.0, solid);
-+                    painter.rect_filled(bg, 0.0, solid);
-                 }
-             } else if let Some(g) = &grid {
--                paint_grid(&painter, rect, g, if app.fullscreen { 0.55 } else { 1.0 });
-+                paint_grid(&painter, bg, g, if app.fullscreen { 0.55 } else { 1.0 });
-             } else {
-                 // The same in full screen for a preset with no artwork background.
-                 let ground = theme::lerp_color(theme::bg(), app.accent_color(), 0.25);
--                painter.rect_filled(rect, 0.0, if app.fullscreen { theme::with_alpha(ground, 0.55) } else { ground });
-+                painter.rect_filled(bg, 0.0, if app.fullscreen { theme::with_alpha(ground, 0.55) } else { ground });
-             }
-             let k = b.scrim / 0.3;
--            super::shell::vgradient(ui.painter(), rect, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
-+            super::shell::vgradient(&painter, bg, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
-             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(32.0, 20.0))));
-             body(app, &mut child, now, picture.is_some());
-         });
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index 0f48cdb..1e86756 100644
+index 0f48cdb..005162e 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
-@@ -28,6 +28,11 @@ fn feed_columns(width: f32, shape: Shape) -> usize {
- /// own narrow width below its breakpoint.
- fn feed_tile(ui: &Ui, shape: Shape) -> f32 {
-     let width = ui.available_width();
-+    if crate::layout::portrait() {
-+        // The phone's shelves show about two and a half tiles, so the next one peeks in.
-+        let tile = ((width - 12.0) / 2.5).clamp(110.0, 190.0);
-+        return if matches!(shape, Shape::Wide) { (width * 0.72).clamp(200.0, 300.0) } else { tile };
-+    }
-     let min = shape.min_width();
-     if width < 1024.0 {
-         return min;
-@@ -118,7 +123,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
-         // The panel reaches the window's side so egui's own bar sits flush with it; the
-         // content keeps its measured right edge instead of following the panel.
-         // Settings runs on to the portrait's right edge (the portrait sits 28 px in).
--        let right_gap = if page == Page::Settings { SETTINGS_RIGHT_GAP } else { 48.0 };
-+        let right_gap = if crate::layout::portrait() { 14.0 } else if page == Page::Settings { SETTINGS_RIGHT_GAP } else { 48.0 };
-         ui.set_max_width((ui.available_width() - right_gap).max(0.0));
-         ui.add_space(18.0 * (1.0 - t));
-         // The sidebar's other entries, for the pages the Library tab owns.
-@@ -141,7 +146,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
-             Page::Transfer => super::transfer::page(app, ui, now),
-         }
-         // Room to scroll the last rows clear of the player's frosted strip.
--        ui.add_space(96.0 + 24.0);
-+        ui.add_space(app.bar_height() + 42.0);
-     });
-     // What stays at the top as the page scrolls (Home's mark turning into its name, a
-     // playlist's title).
-@@ -851,17 +856,24 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
- // ------------------------------------------------------------------ home
- 
- fn home(app: &mut App, ui: &mut Ui, now: f64) {
-+    let compact = crate::layout::portrait();
-     // Mochy's home has no title: its lead carousel opens the page.
--    ui.add_space(14.0);
-+    ui.add_space(if compact { 0.0 } else { 14.0 });
-     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
-     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
-         placeholder(app, ui, now, 3, CARD);
-         return;
-     }
--    super::hero::show(app, ui, now);
--    ui.add_space(22.0);
--    super::hero::jump_back_in(app, ui, now);
--    ui.add_space(18.0);
-+    if compact {
-+        // The phone's Home: the carousel edge to edge, then the shelves.
-+        super::hero::compact(app, ui, now);
-+        ui.add_space(10.0);
-+    } else {
-+        super::hero::show(app, ui, now);
-+        ui.add_space(22.0);
-+        super::hero::jump_back_in(app, ui, now);
-+        ui.add_space(18.0);
-+    }
-     // Apple's Home has no banner: its lead shelf is a run of portrait tiles, and every
-     // shelf after it takes the shape its own cards ask for.
-     let rows = Rows::new(app, now);
-@@ -1798,7 +1810,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1798,7 +1798,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                          let data_dir = app.backend.data_dir().to_owned();
                          let target_id = id.to_owned();
                          std::thread::spawn(move || {
@@ -1504,276 +550,3 @@ index 74a85d6..13eac57 100644
  
  use crate::audio::{AudioCmd, AudioEvent};
  use crate::backend::{Req, Resp};
-diff --git a/src/ui/shell.rs b/src/ui/shell.rs
-index 4bcd6a7..99cca78 100644
---- a/src/ui/shell.rs
-+++ b/src/ui/shell.rs
-@@ -81,9 +81,12 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Opti
-     if moving {
-         app.bg_time += dt * b.speed as f64;
-     }
-+    // The layer's own painter, not the root ui's: its clip is the whole window, so the
-+    // background can run behind the status and navigation bars (`screen` is bled over them).
-+    let layer = ui.ctx().layer_painter(ui.layer_id());
-     let painter = match only {
--        Some(r) => ui.painter().with_clip_rect(r),
--        None => ui.painter().clone(),
-+        Some(r) => layer.with_clip_rect(r),
-+        None => layer,
-     };
-     painter.rect_filled(screen, 0.0, base_color(app));
-     if !app.page_blobs || (app.page == Page::Home && !app.home_tint) {
-@@ -141,21 +144,8 @@ fn history_button(ui: &mut Ui, at: Pos2, glyph: char, name: &str) -> bool {
- // ------------------------------------------------------------------ top bar
- 
- pub fn top_bar(app: &mut App, ui: &mut Ui) {
--    // History chevrons: the sidebar's head carried them; the tab bar has no room.
--    let ctx = ui.ctx().clone();
--    let mut back = false;
--    let mut forward = false;
--    egui::Area::new(egui::Id::new("history-buttons")).order(egui::Order::Middle).fixed_pos(pos2(14.0, 12.0)).show(&ctx, |ui| {
--        let (rect, _) = ui.allocate_exact_size(vec2(64.0, 28.0), Sense::hover());
--        back = history_button(ui, pos2(rect.left() + 14.0, rect.center().y), icon::CHEVRON_LEFT, "Back");
--        forward = history_button(ui, pos2(rect.left() + 40.0, rect.center().y), icon::CHEVRON_RIGHT, "Forward");
--    });
--    if back {
--        app.nav_back();
--    }
--    if forward {
--        app.nav_forward();
--    }
-+    // Android has no history chevrons: the system Back (gesture or navigation bar) goes back,
-+    // see `App::android_back`.
-     // The rest of this corner carries nothing but the loading spinner.
-     if !app.loading {
-         return;
-@@ -767,6 +757,10 @@ pub fn frost_menus(_app: &App, _ctx: &egui::Context) {
- /// BitChord desktop app. The transport hugs its left, the more menu / lyrics / queue its
- /// right, and the sleeve with its titles takes the middle.
- pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
-+    if crate::layout::portrait() {
-+        compact_player(app, ui, now);
-+        return;
-+    }
-     let full = ui.max_rect();
-     if frosted {
-         // The page scrolls on under this strip: fade it out rather than end it at the
-@@ -1130,6 +1124,97 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
-     app.seek_pointer(&sresp, total, at);
- }
- 
-+
-+/// The upright phone's player: a rounded pill above the tab bar with the sleeve, the title and
-+/// artist, play / pause and next. A tap anywhere else on it opens now playing.
-+fn compact_player(app: &mut App, ui: &mut Ui, now: f64) {
-+    let full = ui.max_rect();
-+    let ctx = ui.ctx().clone();
-+    let h = super::tabbar::PLAYER_H;
-+    let bottom = full.bottom() - super::tabbar::TAB_BOTTOM - super::tabbar::TAB_H - super::tabbar::STACK_GAP;
-+    let cap = Rect::from_min_max(pos2(full.left() + super::tabbar::SIDE, bottom - h), pos2(full.right() - super::tabbar::SIDE, bottom));
-+    // Where the swipe over the player is read (see `App::swipe_navigation`).
-+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("bar-rect"), cap));
-+    // The clicks in the strip around the pill stay with the player, not the rows beneath.
-+    ui.interact(full, ui.id().with("player-strip"), Sense::hover());
-+    chrome_glass(app, ui, cap, h / 2.0);
-+
-+    let track = app.current().cloned();
-+    let enabled = track.is_some();
-+    let playing = app.playing();
-+    let accent = app.accent_color();
-+    let cy = cap.center().y;
-+    let ink = |c: Color32| if enabled { c } else { c.gamma_multiply(0.45) };
-+
-+    // The whole pill opens now playing; the buttons above it are laid on top, so they win.
-+    let open = ui.interact(cap, ui.scope_id().with("compact-open"), Sense::click());
-+    if open.clicked() && enabled {
-+        app.actions.push(Action::OpenNowPlaying(true));
-+    }
-+
-+    // Sleeve.
-+    let art = 44.0;
-+    let cover = Rect::from_min_size(pos2(cap.left() + 8.0, cy - art / 2.0), Vec2::splat(art));
-+    match &track {
-+        Some(t) => widgets::paint_cover_xfade(ui, egui::Id::unique("player-bar-art"), cover, &t.thumbs, 9.0, 1.0),
-+        None => {
-+            ui.painter().rect_filled(cover, 9.0, theme::glass(0.08));
-+            paint_mark(ui, cover.shrink(10.0));
-+        }
-+    }
-+
-+    // Buttons at the right: play / pause, then next.
-+    let bw = 44.0;
-+    let next_c = pos2(cap.right() - 14.0 - bw / 2.0, cy);
-+    let play_c = pos2(next_c.x - bw, cy);
-+    let btn = |ui: &mut Ui, c: Pos2, key: &str, name: &str| {
-+        let r = Rect::from_center_size(c, Vec2::splat(bw));
-+        named(ui.interact(r, ui.scope_id().with(("compact", key)), Sense::click()), name)
-+    };
-+    let r = btn(ui, play_c, "play", if playing { "Pause" } else { "Play" });
-+    let k = super::fx::press(&ctx, &r);
-+    let morph = theme::anim_bool(&ctx, "bar-play-morph", playing || app.buffering, 0.18);
-+    if app.buffering {
-+        let a = now as f32 * 6.0;
-+        let pts: Vec<Pos2> = (0..16).map(|i| play_c + vec2((a + i as f32 * 0.24).cos(), (a + i as f32 * 0.24).sin()) * 10.0).collect();
-+        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.4, ink(theme::text())))));
-+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
-+    } else {
-+        if morph < 1.0 {
-+            glyphs::draw(ui, play_c, 36.0 * k, glyphs::PLAY, theme::with_alpha(ink(theme::text()), 1.0 - morph));
-+        }
-+        if morph > 0.0 {
-+            glyphs::draw(ui, play_c, 36.0 * k, glyphs::PAUSE, theme::with_alpha(ink(theme::text()), morph));
-+        }
-+    }
-+    if r.clicked() && enabled {
-+        app.toggle();
-+    }
-+    let r = btn(ui, next_c, "next", "Next");
-+    glyphs::draw(ui, next_c, 34.0 * super::fx::press(&ctx, &r), glyphs::NEXT, ink(theme::text()));
-+    if r.clicked() && enabled {
-+        app.next();
-+    }
-+
-+    // Titles between the sleeve and the buttons.
-+    let text_l = cover.right() + 12.0;
-+    let text_w = (play_c.x - bw / 2.0 - 6.0 - text_l).max(40.0);
-+    let title = track.as_ref().map_or("Seven".to_owned(), |t| t.title.clone());
-+    text_at(ui, pos2(text_l, cy - 19.0), &title, theme::semibold(15.0), theme::text(), text_w);
-+    if let Some(t) = &track {
-+        text_at(ui, pos2(text_l, cy + 2.0), &t.artist_line(), theme::regular(13.0), theme::text_dim(), text_w);
-+    }
-+
-+    // A hairline of progress along the pill's lower rim.
-+    let total = app.audio.status.duration().map(|d| d.as_secs_f32()).or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0);
-+    if total > 0.0 {
-+        let frac = (app.audio.status.position_smooth().as_secs_f32() / total).clamp(0.0, 1.0);
-+        let line = Rect::from_min_max(pos2(cap.left() + h / 2.0, cap.bottom() - 3.0), pos2(cap.right() - h / 2.0, cap.bottom() - 1.5));
-+        ui.painter().rect_filled(line, 0.75, theme::glass(0.14));
-+        ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * frac, line.height())), 0.75, accent);
-+    }
-+}
-+
- /// The BitChord mark, white, fitted inside `r` (the sleeve slot when nothing plays).
- fn paint_mark(ui: &Ui, r: Rect) {
-     mark(ui, r, Color32::from_white_alpha(170));
-diff --git a/src/ui/tabbar.rs b/src/ui/tabbar.rs
-index 2cec796..7ea3bb7 100644
---- a/src/ui/tabbar.rs
-+++ b/src/ui/tabbar.rs
-@@ -24,8 +24,8 @@ use crate::theme;
- pub const W: f32 = 64.0;
- /// How far the rail floats from the window's left edge.
- const EDGE: f32 = 12.0;
--/// Where the rail starts from the top of the window: under the history chevrons.
--const TOP: f32 = 54.0;
-+/// Where the rail starts from the top of the window (Android has no history chevrons).
-+const TOP: f32 = 16.0;
- /// One tab's height.
- const SLOT: f32 = 52.0;
- /// How far the pill sits in from the rail's sides.
-@@ -46,6 +46,20 @@ const COVER: f32 = 38.0;
- /// How far the page starts from the window's left: the rail, and air beside it.
- pub const PAGE_LEFT: i8 = (EDGE + W + 22.0) as i8;
- 
-+// ---- The upright phone's tab bar: a pill along the bottom, with the player pill above it.
-+
-+/// The tab bar's height, and how far it floats from the bottom and from the sides.
-+/// Sized in dp for a phone (the upright layout runs at scale 1): pills about 58 dp tall, 20 dp
-+/// from the sides, 10 dp apart, the lower one 8 dp above the navigation bar.
-+pub const TAB_H: f32 = 58.0;
-+pub const TAB_BOTTOM: f32 = 8.0;
-+pub const SIDE: f32 = 20.0;
-+/// The player pill's height, and the room between it and the tab bar.
-+pub const PLAYER_H: f32 = 58.0;
-+pub const STACK_GAP: f32 = 10.0;
-+/// Everything the two pills take from the bottom of the window.
-+pub const COMPACT_STACK: f32 = TAB_BOTTOM + TAB_H + STACK_GAP + PLAYER_H + 10.0;
-+
- struct Tab {
-     name: &'static str,
-     off: &'static [u8],
-@@ -121,6 +135,73 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
-     update_note(app, ctx, screen);
- }
- 
-+
-+/// The tab bar for an upright phone: one glass pill along the bottom, a lit pill sliding to
-+/// the tab that is open. The last tab is the Seven mark, which opens Settings.
-+pub fn bottom(app: &mut App, ctx: &egui::Context) {
-+    let screen = ctx.content_rect();
-+    let rect = Rect::from_min_max(
-+        pos2(screen.left() + SIDE, screen.bottom() - TAB_BOTTOM - TAB_H),
-+        pos2(screen.right() - SIDE, screen.bottom() - TAB_BOTTOM),
-+    );
-+    egui::Area::new(egui::Id::new("tab-bar-bottom"))
-+        .fixed_pos(rect.min)
-+        .order(egui::Order::Middle)
-+        .show(ctx, |ui| bottom_bar(app, ui, rect));
-+}
-+
-+fn bottom_bar(app: &mut App, ui: &mut Ui, rect: Rect) {
-+    let ctx = ui.ctx().clone();
-+    // The glass: the same OLED black with a bright rim as the rail.
-+    shell::chrome_glass(app, ui, rect, TAB_H / 2.0);
-+    let pad = 8.0;
-+    let slot = (rect.width() - pad * 2.0) / 4.0;
-+    let lit = lit_tab(&app.page);
-+
-+    // The pill slides to the open tab; with no tab open it stays where it was and fades.
-+    let rest_id = egui::Id::new("tab-bottom-rest");
-+    let rest: f32 = ctx.data(|d| d.get_temp(rest_id)).unwrap_or(0.0);
-+    let target = lit.map_or(rest, |i| i as f32);
-+    ctx.data_mut(|d| d.insert_temp(rest_id, target));
-+    let at = theme::anim(&ctx, "tab-bottom-at", target, 0.22);
-+    let shown = theme::anim_bool(&ctx, "tab-bottom-shown", lit.is_some(), 0.2);
-+    let pill = Rect::from_min_size(
-+        pos2(rect.left() + pad + at * slot + 2.0, rect.top() + 7.0),
-+        vec2(slot - 4.0, TAB_H - 14.0),
-+    );
-+    ui.painter().rect_filled(pill, pill.height() / 2.0, theme::with_alpha(theme::glass(0.14), shown));
-+
-+    let ink = theme::text();
-+    let mut tapped: Option<usize> = None;
-+    for (i, tab) in TABS.iter().enumerate() {
-+        let cell = Rect::from_min_size(pos2(rect.left() + pad + i as f32 * slot, rect.top()), vec2(slot, TAB_H));
-+        let resp = widgets::named(ui.interact(cell, egui::Id::new(("tab-bottom", i)), Sense::click()), tab.name);
-+        let on = lit == Some(i);
-+        let amount = theme::anim_bool(&ctx, ("tab-bottom-lit", i), on, 0.2);
-+        let squish = theme::anim_bool(&ctx, ("tab-bottom-squish", i), resp.is_pointer_button_down_on(), 0.1);
-+        let size = tab.size * (1.0 - 0.15 * squish);
-+        let c = cell.center();
-+        if i == 3 {
-+            // The Seven mark stands for Settings.
-+            let m = Rect::from_center_size(c, egui::Vec2::splat(30.0 * (1.0 - 0.15 * squish)));
-+            shell::mark(ui, m, theme::with_alpha(ink, 0.7 + 0.3 * amount));
-+        } else {
-+            glyphs::draw(ui, c, size, tab.off, theme::with_alpha(ink, 0.7 * (1.0 - amount)));
-+            glyphs::draw(ui, c, size, tab.on, theme::with_alpha(ink, amount));
-+        }
-+        if resp.clicked() {
-+            tapped = Some(i);
-+        }
-+    }
-+    if let Some(i) = tapped {
-+        if i == 3 {
-+            // Settings always opens at its top, wherever it was left scrolled to.
-+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings-to-top"), true));
-+        }
-+        open(app, i);
-+    }
-+}
-+
- /// The mark, flat at the window's bottom left beside the player; a tap opens Settings at its About Seven card.
- fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
-     // Raised a little: the update note stands under it.
-@@ -575,8 +656,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
-         let _ = resp.clone().on_hover_text(TABS[tab_at(p.y)].name);
-     }
-     // A tap opens the tab under it; a drag opens the one it is let go on.
-+    // A finger that has just lifted has no latest position: use where the tap landed.
-     if resp.clicked() || resp.drag_stopped() {
--        if let Some(p) = pointer {
-+        if let Some(p) = resp.interact_pointer_pos().or(pointer) {
-             let tab = tab_at(p.y);
-             if tab == 3 {
-                 // Settings always opens at its top, wherever it was left scrolled to.
