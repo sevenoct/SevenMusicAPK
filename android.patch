@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index d532173..e77f7cb 100644
+index d532173..1f269ec 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -12,9 +12,8 @@ base64 = "0.22.1"
@@ -13,7 +13,7 @@ index d532173..e77f7cb 100644
  egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
  futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
  egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
-@@ -28,7 +27,7 @@ memmap2 = "0.9.11"
+@@ -28,12 +27,12 @@ memmap2 = "0.9.11"
  raw-window-handle = "0.6"
  # The one client that can also speak rustls is Genius's (lyrics.rs): its bot filter scores
  # the TLS handshake itself, and the system stack's signature is refused.
@@ -22,6 +22,12 @@ index d532173..e77f7cb 100644
  # A fan list's files are whatever its keepers uploaded: WAV and AIFF (the RIFF readers
  # need symphonia's PCM codec), Ogg, MP4, MP3 and FLAC. Without the codec a real file
  # still opens its container and then refuses it, which reads as an unknown format.
+ rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-flac", "symphonia-alac", "symphonia-wav", "symphonia-aiff", "symphonia-pcm", "symphonia-mp3", "symphonia-ogg", "symphonia-vorbis"] }
+-rquickjs = "0.14.0"
++rquickjs = { version = "0.14.0", features = ["bindgen"] }
+ # Reading app.ron the way eframe does, to tell a good copy from a broken one (main.rs).
+ ron = "0.12"
+ roxmltree = "0.21.1"
 @@ -43,15 +42,11 @@ sha1 = "0.10.7"
  sha2 = "0.10.9"
  hmac = "0.12.1"
