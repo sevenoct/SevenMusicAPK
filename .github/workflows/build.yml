@@ -67,7 +67,12 @@ jobs:
           cd src
           git init -q
           git apply --whitespace=nowarn "../mine/$PATCH"
-          if [ -f "../mine/$ANDROID_PATCH" ]; then git apply --whitespace=nowarn "../mine/$ANDROID_PATCH"; fi
+          if [ -f "../mine/$ANDROID_PATCH" ]; then
+            git apply --whitespace=nowarn "../mine/$ANDROID_PATCH" && echo "android.patch: APPLIED" > ../patch-status.txt
+          else
+            echo "android.patch: NOT FOUND (only seven.patch applied)" > ../patch-status.txt
+          fi
+          cat ../patch-status.txt
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -91,6 +96,7 @@ jobs:
           set +e
           {
             echo "check-script: plain cargo (no cargo-ndk), NDK $NDK"
+            cat ../patch-status.txt
             cargo check --target aarch64-linux-android --bin bitchord 2>&1
           } | tee ../check.log
           echo "errors: $(grep -c '^error' ../check.log)" | tee -a "$GITHUB_STEP_SUMMARY"
