@@ -85,10 +85,13 @@ jobs:
         working-directory: src
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          export CARGO_TERM_COLOR=never
           set +e
-          cargo ndk -t arm64-v8a --platform 26 check --bin bitchord --message-format short 2>&1 | tee ../check.log
-          echo "errors: $(grep -c '^.*error' ../check.log)" | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -E "^(error|.*: error)" ../check.log | sed -E 's/:[0-9]+:[0-9]+:.*//' | sort | uniq -c | sort -rn | head -40 | tee -a "$GITHUB_STEP_SUMMARY"
+          # cargo-ndk adds its own --message-format, so none is passed here.
+          cargo ndk -t arm64-v8a --platform 26 check --bin bitchord 2>&1 | tee ../check.log
+          echo "errors: $(grep -c '^error' ../check.log)" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -E -A1 "^error" ../check.log | head -60 | tee -a "$GITHUB_STEP_SUMMARY"
           exit 0
 
       - uses: actions/upload-artifact@v4
