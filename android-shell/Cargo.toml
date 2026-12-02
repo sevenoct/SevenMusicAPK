@@ -1,0 +1,32 @@
+[package]
+name = "seven_shell"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Seven for Android: stage 1 shell (toolchain check)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Same versions as the Windows app (Cargo.lock there: eframe/egui 0.37.0, winit 0.30.13).
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+egui = "0.37.0"
+winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
+log = "0.4"
+android_logger = "0.14"
+
+[profile.dev]
+# A debug APK is what stage 1 builds; egui is unusably slow at opt-level 0.
+opt-level = 2
+
+[package.metadata.android]
+package = "my.sevenboy.seven"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Seven"
