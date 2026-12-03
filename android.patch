@@ -340,7 +340,7 @@ index 0000000..ba8c7a7
 +}
 diff --git a/src/android/layout.rs b/src/android/layout.rs
 new file mode 100644
-index 0000000..d2485ca
+index 0000000..830fb8b
 --- /dev/null
 +++ b/src/android/layout.rs
 @@ -0,0 +1,627 @@
@@ -380,7 +380,7 @@ index 0000000..d2485ca
 +/// The smallest window height the desktop layout is designed for, in dp.
 +const DESIGN_HEIGHT: f32 = 480.0;
 +/// The smallest scale the interface is shrunk to (below this the text is too small to read).
-+const MIN_SCALE: f32 = 0.75;
++const MIN_SCALE: f32 = 0.6;
 +/// The scale of the upright (portrait) layout, which is built for a phone's width.
 +const PORTRAIT_SCALE: f32 = 1.0;
 +
@@ -2436,7 +2436,7 @@ index b5aeb32..4789052 100644
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index d5adb12..6566b3a 100644
+index d5adb12..5d59f7c 100644
 --- a/src/ui/nowplaying.rs
 +++ b/src/ui/nowplaying.rs
 @@ -65,6 +65,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
@@ -2531,19 +2531,40 @@ index d5adb12..6566b3a 100644
  /// The player's own body. `video` is whether the music video's picture is on screen: the
  /// layout is the video's while the clip is playing, and the player's own otherwise.
  fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
-@@ -348,6 +352,11 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
+@@ -348,6 +352,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
          None => track,
      };
      let heard = if hold.is_some() { track.clone() } else { app.playing_track().cloned().unwrap_or_else(|| track.clone()) };
-+    // Android: a phone's own layout, upright or sideways.
-+    if hold.is_none() {
++    // Android: upright, the phone's own layout; sideways, the full desktop player (the cover
++    // beside the lyrics panel, the clock, Sing, the output pill ...), scaled to fit.
++    if hold.is_none() && crate::layout::portrait() {
 +        phone::show(app, ui, now, &track, video);
 +        return;
 +    }
      let look = app.look();
      let cs = &look.cover;
      let area = ui.max_rect();
-@@ -1315,9 +1324,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
+@@ -421,11 +431,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
+             app.set_fullscreen(ui.ctx(), false);
+         }
+     }
+-    let mini = cap_slot(&mut hui, left, 1, "mini", "Mini player");
+-    let mh = theme::anim_bool(ui.ctx(), mini.id.with("h"), mini.hovered(), 0.12);
+-    pip_mark(&hui, mini.rect.center(), 20.0, theme::lerp_color(theme::text_dim(), theme::text(), mh));
+-    if mini.clicked() {
+-        app.actions.push(Action::Mini(true));
++    // The mini player is a desktop window mode: a phone has no such window.
++    if !cfg!(target_os = "android") {
++        let mini = cap_slot(&mut hui, left, 1, "mini", "Mini player");
++        let mh = theme::anim_bool(ui.ctx(), mini.id.with("h"), mini.hovered(), 0.12);
++        pip_mark(&hui, mini.rect.center(), 20.0, theme::lerp_color(theme::text_dim(), theme::text(), mh));
++        if mini.clicked() {
++            app.actions.push(Action::Mini(true));
++        }
+     }
+     let mut edge = vedge - super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0);
+     if old && app.show_volume {
+@@ -1315,9 +1328,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
      } else {
          Rect::from_center_size(pos2(0.5, 0.5), vec2(b / a, 1.0))
      };
@@ -2555,12 +2576,34 @@ index d5adb12..6566b3a 100644
          .with_clip_rect(screen)
          .add(egui::epaint::RectShape::filled(rect, 0.0, tint).with_texture(clip.id, uv));
  }
+@@ -2000,7 +2012,20 @@ fn decorations<'a>(
+ }
+ 
+ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool, surface: karaoke::Surface) {
+-    let style = &app.look().lyrics;
++    // The phone's player left alone: the sung line rides near the top so the rest of the
++    // (taller) panel shows the lines to come.
++    let calm_style;
++    let style = {
++        let base = &app.look().lyrics;
++        if surface == karaoke::Surface::Player && crate::layout::portrait() && super::fx::calm(ui.ctx()) < 0.5 {
++            let mut s = base.clone();
++            s.anchor = 0.14;
++            calm_style = s;
++            &calm_style
++        } else {
++            base
++        }
++    };
+     let accent = app.accent_color();
+     let centered = narrow || style.align == crate::preset::Align::Center;
+     let playing = if app.mix_hold().is_some() { app.audio.status.outgoing_playing() } else { app.playing() };
 diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
 new file mode 100644
-index 0000000..b26dba4
+index 0000000..9e67908
 --- /dev/null
 +++ b/src/ui/nowplaying/phone.rs
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,348 @@
 +//! Android: the Now Playing sheet laid out like a phone music app.
 +//!
 +//! Upright: the artwork runs edge to edge from the top of the window and melts into the
@@ -2619,7 +2662,10 @@ index 0000000..b26dba4
 +            title_pos = pos2(x0 + 52.0 + 14.0, top + 4.0);
 +            title_w = x1 - title_pos.x - 100.0;
 +            star_c = [pos2(x1 - 20.0 - 46.0, top + 26.0), pos2(x1 - 20.0, top + 26.0)];
-+            panel = Some(Rect::from_min_max(pos2(r.left() + 16.0, top + 52.0 + 14.0), pos2(r.right() - 16.0, seek_y - 20.0)));
++            // Left alone, the controls fade and the words take their room: the panel runs on
++            // to the foot of the screen and shows many more lines to come.
++            let foot = if fx::calm(&ctx) < 0.5 { r.bottom() - 8.0 } else { seek_y - 20.0 };
++            panel = Some(Rect::from_min_max(pos2(r.left() + 16.0, top + 52.0 + 14.0), pos2(r.right() - 16.0, foot)));
 +        }
 +    } else {
 +        let side = (r.height() - 40.0).min(r.width() * 0.38).max(120.0);
@@ -3159,7 +3205,7 @@ index 88cccbd..1b2ba93 100644
              super::fx::pick_photo(app.backend.data_dir());
          }
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index 0f48cdb..8054712 100644
+index 0f48cdb..b47652d 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -17,6 +17,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -3289,7 +3335,32 @@ index 0f48cdb..8054712 100644
          super::fx::profile_button(app, ui, corner);
      }
      // Rows scrolling out of sight soften into the page's own ground at the edges: below
-@@ -169,12 +240,13 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -160,21 +231,36 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+         let r = out.inner_rect;
+         let off = out.state.clamped_offset().y;
+         let room = (out.content_size.y - r.height()).max(0.0);
+-        let painter = ui.painter().with_clip_rect(r);
++        // The window's own painter: a ui's is clipped to the safe area, which would stop both
++        // fades short of the screen's edges.
++        let painter = crate::layout::window_painter(ui.ctx(), ui.layer_id()).with_clip_rect(r);
++        let window = crate::layout::bleed(ui.ctx(), ui.ctx().content_rect());
++        let (left, right) = (window.left(), window.right());
+         let below = ((room - off) / 40.0).clamp(0.0, 1.0);
+         if below > 0.0 {
+-            let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 36.0), r.right_bottom());
+-            super::shell::vgradient(&painter, band, Color32::TRANSPARENT, ground.gamma_multiply(below));
++            // As at the top, the fade runs to the very edge of the screen (behind the gesture
++            // bar and the player and tab pills), one mesh with a smooth curve.
++            const STEPS: usize = 16;
++            let depth = (bottom_ext + 96.0).min(r.height());
++            let stops: Vec<(f32, Color32)> = (0..=STEPS)
++                .map(|i| {
++                    let t = i as f32 / STEPS as f32;
++                    (r.bottom() - depth * (1.0 - t), ground.gamma_multiply(below * 0.96 * t * t * (3.0 - 2.0 * t)))
++                })
++                .collect();
++            super::shell::vgradient_stops(&painter, left, right, &stops);
+         }
          if matches!(page, Page::Library(_) | Page::Search(_) | Page::Settings | Page::Downloads | Page::Local | Page::Transfer) {
              let above = (off / 40.0).clamp(0.0, 1.0);
              if above > 0.0 {
@@ -3297,16 +3368,17 @@ index 0f48cdb..8054712 100644
 -                super::shell::vgradient(&painter, band, ground.gamma_multiply(above), Color32::TRANSPARENT);
 +                // Solid over the stretch under the status bar, then soft: one mesh, no seams.
 +                let solid = r.top() + top_ext;
-+                super::shell::vgradient_stops(&painter, r.left(), r.right(), &[(r.top(), ground.gamma_multiply(above)), (solid, ground.gamma_multiply(above)), (solid + 28.0, Color32::TRANSPARENT)]);
++                super::shell::vgradient_stops(&painter, left, right, &[(r.top(), ground.gamma_multiply(above)), (solid, ground.gamma_multiply(above)), (solid + 28.0, Color32::TRANSPARENT)]);
              }
          }
      }
 -    selection_bar(app, ui.ctx(), &page, out.inner_rect);
++
 +    selection_bar(app, ui.ctx(), &page, safe);
      // Infinite scroll on home: fetch the next shelves when nearing the bottom.
      if page == Page::Home {
          let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
-@@ -851,17 +923,24 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+@@ -851,17 +937,24 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
  // ------------------------------------------------------------------ home
  
  fn home(app: &mut App, ui: &mut Ui, now: f64) {
@@ -3336,7 +3408,7 @@ index 0f48cdb..8054712 100644
      // Apple's Home has no banner: its lead shelf is a run of portrait tiles, and every
      // shelf after it takes the shape its own cards ask for.
      let rows = Rows::new(app, now);
-@@ -1636,7 +1715,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1636,7 +1729,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      if app.opened(id).is_none() {
          // The wash of the page just left stays up while this one loads.
          page_wash(app, ui, id);
@@ -3345,7 +3417,7 @@ index 0f48cdb..8054712 100644
          return;
      }
      let rows = Rows::new(app, now);
-@@ -1673,13 +1752,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1673,13 +1766,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut start_select = false;
      let mut stop_select = false;
      ui.add_space(18.0);
@@ -3362,7 +3434,7 @@ index 0f48cdb..8054712 100644
          } else {
              // The last page's cover stays up until this one's has arrived, then dissolves into
              // it: a bare placeholder for a frame or two read as a flash between playlists.
-@@ -1688,11 +1767,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1688,11 +1781,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
          if let Some(s) = &sprite {
              widgets::paint_motion(ui, img, theme::card_radius() + 2.0, s);
          }
@@ -3377,7 +3449,7 @@ index 0f48cdb..8054712 100644
              // A logo the listener dropped on this release takes the name's place.
              let logo = crate::album_logo::has_logo(app.backend.data_dir(), id);
              if logo {
-@@ -1700,7 +1780,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1700,7 +1794,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                  let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
                  ui.add(egui::Image::new(&uri).max_height(64.0).max_width(ui.available_width().min(380.0)).fit_to_original_size(1.0));
              } else {
@@ -3386,7 +3458,7 @@ index 0f48cdb..8054712 100644
              }
              ui.add_space(4.0);
              if id != super::LIKED_MUSIC {
-@@ -1798,7 +1878,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1798,7 +1892,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                          let data_dir = app.backend.data_dir().to_owned();
                          let target_id = id.to_owned();
                          std::thread::spawn(move || {
@@ -3395,7 +3467,7 @@ index 0f48cdb..8054712 100644
                                  .set_title("Select PNG Title Logo")
                                  .add_filter("PNG Image", &["png"])
                                  .pick_file()
-@@ -1894,7 +1974,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
+@@ -1894,7 +1988,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
  /// has it.
  fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let Some(c) = app.apple_collections.get(url).cloned() else {
@@ -3404,7 +3476,7 @@ index 0f48cdb..8054712 100644
          return;
      };
      let is_album = c.kind == crate::model::AppleKind::Album;
-@@ -1906,19 +1986,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
+@@ -1906,19 +2000,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let sprite: Option<widgets::MotionSprite> = None;
      let target = Target::Apple { kind: c.kind, id: String::new(), url: url.to_owned(), title: c.title.clone(), artist: c.author.clone() };
      ui.add_space(18.0);
@@ -3430,7 +3502,7 @@ index 0f48cdb..8054712 100644
              if !c.author.is_empty() {
                  ui.add_space(6.0);
                  ui.label(RichText::new(&c.author).font(theme::regular(17.0)).color(theme::text_dim()));
-@@ -2472,16 +2553,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
+@@ -2472,16 +2567,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
          ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
          return;
      }
@@ -3459,7 +3531,7 @@ index 0f48cdb..8054712 100644
      }
  }
  
-@@ -2874,16 +2963,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2874,16 +2977,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -3482,7 +3554,7 @@ index 0f48cdb..8054712 100644
              ui.add_space(4.0);
              ui.label(RichText::new("Saved in app").font(theme::regular(21.0)).color(theme::text()));
              let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
-@@ -3131,11 +3221,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3131,11 +3235,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              ui.add_space(14.0);
              // The few numbers.
              let gap = 10.0;
@@ -3502,7 +3574,43 @@ index 0f48cdb..8054712 100644
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  let font = if i < 3 { theme::bold(24.0) } else { theme::bold(16.0) };
                  widgets::text_at(ui, pos2(r.left() + 14.0, r.top() + if i < 3 { 12.0 } else { 17.0 }), value, font, theme::text(), tw - 28.0);
-@@ -4832,26 +4927,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -3270,10 +3379,35 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+                     ],
+                 ];
+                 let gap = ui.spacing().item_spacing.x;
++                // A row that is wider than the card (a phone) breaks into as many lines as it
++                // needs, each centred; a row that fits stays one line.
++                let room = ui.available_width();
++                let mut lines: Vec<Vec<(&str, &str)>> = Vec::new();
+                 for (n, links) in rows.iter().enumerate() {
+                     if n > 0 {
+                         ui.add_space(4.0);
+                     }
++                    let (mut cur, mut used): (Vec<(&str, &str)>, f32) = (Vec::new(), 0.0);
++                    for &(label, url) in links.iter() {
++                        let w = pill_width(ui, label);
++                        let need = if cur.is_empty() { w } else { used + gap + w };
++                        if need > room && !cur.is_empty() {
++                            lines.push(std::mem::take(&mut cur));
++                            cur.push((label, url));
++                            used = w;
++                        } else {
++                            cur.push((label, url));
++                            used = need;
++                        }
++                    }
++                    lines.push(cur);
++                    lines.push(Vec::new());
++                }
++                for links in lines {
++                    if links.is_empty() {
++                        ui.add_space(4.0);
++                        continue;
++                    }
+                     let total: f32 = links.iter().map(|(l, _)| pill_width(ui, l)).sum::<f32>() + gap * (links.len() as f32 - 1.0);
+                     ui.horizontal(|ui| {
+                         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+@@ -4832,26 +4966,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -3565,7 +3673,7 @@ index 0f48cdb..8054712 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -4861,9 +4986,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -4861,9 +5025,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
