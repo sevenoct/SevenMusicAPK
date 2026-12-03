@@ -2436,7 +2436,7 @@ index b5aeb32..4789052 100644
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index d5adb12..5d59f7c 100644
+index d5adb12..2440a84 100644
 --- a/src/ui/nowplaying.rs
 +++ b/src/ui/nowplaying.rs
 @@ -65,6 +65,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
@@ -2564,7 +2564,34 @@ index d5adb12..5d59f7c 100644
      }
      let mut edge = vedge - super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0);
      if old && app.show_volume {
-@@ -1315,9 +1328,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
+@@ -1248,9 +1261,23 @@ fn split_explicit(title: &str) -> (String, bool) {
+ /// Size of the artwork laid out in `col`: what is left once the sleeve's information,
+ /// its bar and the transport underneath it have taken their room.
+ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, old: bool) -> f32 {
+-    // The minimal layout carries the volume row under the transport.
+-    let reserve = if old { 250.0 } else { 402.0 };
+-    (col.width() * 0.82 * cs.size.clamp(0.5, 1.35)).min(col.height() - reserve).max(160.0)
++    // The minimal layout carries the volume row under the transport. On a short window
++    // (a phone held sideways) the rows close up, so the sleeve may be smaller too.
++    let k = if old { 1.0 } else { col_room(col.height()) };
++    let reserve = if old { 250.0 } else { mixf(262.0, 402.0, k) };
++    let floor = if old { 160.0 } else { mixf(96.0, 160.0, k) };
++    (col.width() * 0.82 * cs.size.clamp(0.5, 1.35)).min(col.height() - reserve).max(floor)
++}
++
++/// How much height the sleeve's column has, 0..1: 1 keeps the desktop spacing, 0 is the
++/// tightest (a phone held sideways, about 330 points tall). Only Android closes the gaps
++/// up; the desktop player is left exactly as it was.
++fn col_room(h: f32) -> f32 {
++    if cfg!(target_os = "android") { ((h - 330.0) / 200.0).clamp(0.0, 1.0) } else { 1.0 }
++}
++
++fn mixf(a: f32, b: f32, k: f32) -> f32 {
++    a + (b - a) * k
+ }
+ 
+ /// The sleeve: art, title and artists, the seek line with its two times, then the
+@@ -1315,9 +1342,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
      } else {
          Rect::from_center_size(pos2(0.5, 0.5), vec2(b / a, 1.0))
      };
@@ -2576,7 +2603,116 @@ index d5adb12..5d59f7c 100644
          .with_clip_rect(screen)
          .add(egui::epaint::RectShape::filled(rect, 0.0, tint).with_texture(clip.id, uv));
  }
-@@ -2000,7 +2012,20 @@ fn decorations<'a>(
+@@ -1332,7 +1358,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+     let cs = &look.cover;
+     let old = app.old_player;
+     let reserve = if old { 250.0 } else { 360.0 };
+-    let art = Rect::from_center_size(pos2(col.center().x, col.top() + side / 2.0 + (col.height() - side - reserve).max(0.0) * if old { 0.42 } else { 0.62 } + if old { 0.0 } else { 14.0 }), Vec2::splat(side));
++    // Short column (Android, sideways): the rows below the sleeve sit closer together.
++    let k = if old { 1.0 } else { col_room(col.height()) };
++    let art = Rect::from_center_size(pos2(col.center().x, col.top() + side / 2.0 + (col.height() - side - reserve).max(0.0) * if old { 0.42 } else { 0.62 } + if old { 0.0 } else { mixf(4.0, 14.0, k) }), Vec2::splat(side));
+     let round = cs.shape != Shape::Rounded;
+     let radius = if round { side / 2.0 } else { cs.radius.clamp(0.0, side / 2.0) };
+     // Apple draws the sleeve smaller while the song is held: the layout stays put, only the
+@@ -1429,17 +1457,19 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+         }
+     }
+     // Title and artists: 17 semibold over 15 secondary, left-aligned to the art.
+-    let w = side;
+-    let x0 = art.left();
+-    let info_y = art.bottom() + 22.0;
++    // Short column: the words, the seek line and the transport spread wider than the sleeve,
++    // so the touch targets keep their room.
++    let w = if old { side } else { mixf((col.width() * 0.8).min(380.0).max(side), side, k) };
++    let x0 = if old { art.left() } else { art.center().x - w / 2.0 };
++    let info_y = art.bottom() + if old { 22.0 } else { mixf(14.0, 22.0, k) };
+     // The Best Part disc, the star and the ⋯ menu share the information line's right end.
+     let text_w = if old { w - 112.0 } else { w };
+     // Minimal: the transport's row, then the volume, then the song's three buttons (best
+     // part, star, menu) centred under both. `ty_new` is the transport's centre line.
+-    let icon_mid = side * 0.088;
+-    let ty_new = (info_y + 72.0 + 48.0 + icon_mid * 0.6).min(col.bottom() - 167.0 - icon_mid * 0.5);
++    let icon_mid = (side * 0.088).max(if old { 0.0 } else { mixf(24.0, 14.0, k) });
++    let ty_new = (info_y + mixf(98.0, 120.0, k) + icon_mid * mixf(0.0, 0.6, k)).min(col.bottom() - mixf(126.0, 167.0, k) - icon_mid * 0.5);
+     // The output picker takes the place under the volume; the song's three buttons follow it.
+-    let btn_y = ty_new + icon_mid * 0.5 + 94.0 + 46.0;
++    let btn_y = ty_new + icon_mid * 0.5 + mixf(96.0, 140.0, k);
+     let ctl = |old_dx: f32, new_dx: f32| if old { pos2(art.right() + old_dx, info_y + 14.0) } else { pos2(art.center().x + new_dx, btn_y) };
+     // Apple keeps "(Explicit)" out of the name and wears it as a small colour-synced square
+     // after the title instead.
+@@ -1476,7 +1506,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+     }
+     let line_w = text_w;
+     let line_x = if old { x0 } else { art.center().x - widgets::galley(ui, &line, theme::semibold(15.0), theme::text_dim(), line_w).size().x / 2.0 };
+-    let line_y = info_y + if old { 21.0 } else { 26.0 };
++    let line_y = info_y + if old { 21.0 } else { mixf(24.0, 26.0, k) };
+     let line_over = widgets::galley(ui, &line, theme::semibold(15.0), theme::text_dim(), 4000.0).size().x > line_w + 1.0;
+     let line_hover = line_over && ui.rect_contains_pointer(Rect::from_min_size(pos2(if old { x0 } else { art.center().x - line_w / 2.0 }, line_y - 2.0), vec2(line_w, 22.0)));
+     // Too long for its room, the line scrolls under the pointer like the name above it.
+@@ -1598,15 +1628,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+     // spread over the sleeve's own width — the outer pair a hair inside its edges, the
+     // skips a little under a quarter of the side out from the play button.
+     // The minimal player's play and skips share one size, the outer marks a touch larger than before.
+-    let icons = if old { [0.038f32, 0.055, 0.075, 0.055, 0.038] } else { [0.062f32, 0.088, 0.088, 0.088, 0.062] }.map(|f| side * f);
++    let icons = if old { [0.038f32, 0.055, 0.075, 0.055, 0.038] } else { [0.062f32, 0.088, 0.088, 0.088, 0.062] }
++        .map(|f| if old { side * f } else { (side * f).max(mixf(24.0, 14.0, k) * f / 0.088) });
+     let sizes = icons.map(|s| s * 1.42);
+     // Minimal: the times stand either side of the bar, so the bar is shorter by their room.
+     let (bx0, bw) = if old { (x0, w) } else { (x0 + 34.0, w - 72.0) };
+-    let hit = Rect::from_min_size(pos2(bx0, info_y + if old { 46.0 } else { 64.0 }), vec2(bw, 16.0));
++    // A taller touch strip on a short column, centred on the same line.
++    let seek_h = if old { 16.0 } else { mixf(22.0, 16.0, k) };
++    let hit = Rect::from_min_size(pos2(bx0, info_y + if old { 46.0 } else { mixf(52.0, 72.0, k) - 8.0 - (seek_h - 16.0) / 2.0 }), vec2(bw, seek_h));
+     let sy = hit.center().y;
+     // Far enough under the bar for the quality mark's box to clear it: the mark stands on
+     // this line, and the box that holds it reaches above the words.
+-    let times_y = sy + 18.0;
++    let times_y = sy + if old { 18.0 } else { mixf(13.0, 18.0, k) };
+     let ty = if old { (times_y + icons[2]).min(col.bottom() - 26.0 - icons[2] * 1.5) } else { ty_new };
+     // Held for the handoff's first half: its last stretch is where the pointer is,
+     // and seeking the queue's song from here would cut the mix.
+@@ -1658,7 +1691,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+     if badge_w > 0.0 {
+         let base_opacity = ui.opacity();
+         ui.set_opacity(base_opacity * super::fx::calm(ui.ctx()));
+-        audio_badge(app, ui, pos2(x0 + (w - badge_w) / 2.0, times_y - lh / 2.0 + if old { 0.0 } else { 7.0 }), false);
++        audio_badge(app, ui, pos2(x0 + (w - badge_w) / 2.0, times_y - lh / 2.0 + if old { 0.0 } else { mixf(4.0, 7.0, k) }), false);
+         ui.set_opacity(base_opacity);
+     }
+     // While the two songs blend, its name sits there instead.
+@@ -1666,13 +1699,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+     if mixed > 0.01 && badge_w == 0.0 {
+         let accent = theme::with_alpha(app.accent_color(), mixed);
+         let g = widgets::galley(ui, "Mixing", theme::semibold(10.5), accent, 80.0);
+-        ui.painter().galley(pos2(x0 + (w - g.size().x) / 2.0, times_y - g.size().y / 2.0 + if old { 0.0 } else { 7.0 }), g, accent);
++        ui.painter().galley(pos2(x0 + (w - g.size().x) / 2.0, times_y - g.size().y / 2.0 + if old { 0.0 } else { mixf(4.0, 7.0, k) }), g, accent);
+     }
+     app.seek_pointer(&sresp, total, at);
+ 
+     // Transport: the reference's row — shuffle, previous, play, next, repeat, spread over
+     // the sleeve's own width.
+-    let xs = if old { [-0.466f32, -0.206, 0.0, 0.206, 0.466] } else { [-0.34f32, -0.17, 0.0, 0.17, 0.34] }.map(|f| art.center().x + side * f);
++    let xs = if old { [-0.466f32, -0.206, 0.0, 0.206, 0.466] } else { [-0.34f32, -0.17, 0.0, 0.17, 0.34] }.map(|f| art.center().x + (if old { side } else { w }) * f);
+     // The marks are primary white, an off shuffle or repeat tertiary; a pressed button
+     // shrinks to 90%, as the reference's does.
+     let ink = |h: f32, base: f32, on: f32| theme::with_alpha(theme::lerp_color(theme::with_alpha(Color32::WHITE, base), Color32::WHITE, h), on);
+@@ -1750,13 +1783,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+     }
+     // Minimal: the volume stands under the transport, always in view.
+     if !old && app.show_volume {
+-        let vr = Rect::from_min_size(pos2(art.center().x - w * 0.25 - 30.0, ty + icons[2] * 0.5 + 38.0), vec2(w * 0.5 + 42.0, 28.0));
++        let vr = Rect::from_min_size(pos2(art.center().x - w * 0.25 - 30.0, ty + icons[2] * 0.5 + mixf(13.0, 38.0, k)), vec2(w * 0.5 + 42.0, 28.0));
+         volume_bar(app, ui, vr);
+     }
+     // Minimal: the output picker under the volume. It stays put when the idle fade takes
+     // the other buttons.
+     if !old {
+-        let row_y = ty + icons[2] * 0.5 + 94.0;
++        let row_y = ty + icons[2] * 0.5 + mixf(60.0, 94.0, k);
+         let out = output_pill(app, ui, pos2(art.center().x, row_y));
+         // The sleep timer's countdown waits beside it while one is running.
+         sleep_pill(app, ui, pos2(out.right() + 8.0, row_y));
+@@ -2000,7 +2033,20 @@ fn decorations<'a>(
  }
  
  fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool, surface: karaoke::Surface) {
