@@ -6,6 +6,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -17,6 +19,11 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.view.MenuItem;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.PopupMenu;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /** The system side of Seven's playback: a media session plus its notification. */
@@ -78,6 +85,59 @@ public class MediaBridge {
         } else {
             a.registerReceiver(receiver, filter);
         }
+    }
+
+    private volatile String pasted = null;
+
+    /** Android's own popup menu with "Paste", below the point (x, y) in window pixels. */
+    public void showPaste(final int x, final int y) {
+        if (activity == null) return;
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+                    final View anchor = new View(activity);
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(1, 1);
+                    lp.leftMargin = Math.max(0, x);
+                    lp.topMargin = Math.max(0, y);
+                    decor.addView(anchor, lp);
+                    PopupMenu menu = new PopupMenu(activity, anchor);
+                    menu.getMenu().add(0, 1, 0, "Paste");
+                    menu.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+                        @Override public boolean onMenuItemClick(MenuItem item) {
+                            readClipboard();
+                            return true;
+                        }
+                    });
+                    menu.setOnDismissListener(new PopupMenu.OnDismissListener() {
+                        @Override public void onDismiss(PopupMenu m) {
+                            decor.removeView(anchor);
+                        }
+                    });
+                    menu.show();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private void readClipboard() {
+        try {
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData data = cm.getPrimaryClip();
+            if (data != null && data.getItemCount() > 0) {
+                CharSequence t = data.getItemAt(0).coerceToText(activity);
+                if (t != null) pasted = t.toString();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** The text chosen with Paste, once; null if none. */
+    public String takePaste() {
+        String p = pasted;
+        pasted = null;
+        return p;
     }
 
     /** The next button pressed on the system card: 1 play, 2 pause, 3 next, 4 previous, 5 stop; 0 none. */

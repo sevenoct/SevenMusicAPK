@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index d532173..f6fc9cd 100644
+index d532173..35ac252 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -5,6 +5,13 @@ edition = "2024"
@@ -84,7 +84,7 @@ index d532173..f6fc9cd 100644
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
-@@ -101,5 +116,40 @@ panic = "unwind"
+@@ -101,5 +116,46 @@ panic = "unwind"
  [profile.dev.package."*"]
  opt-level = 2
  
@@ -114,6 +114,12 @@ index d532173..f6fc9cd 100644
 +
 +[[package.metadata.android.uses_permission]]
 +name = "android.permission.POST_NOTIFICATIONS"
++
++[[package.metadata.android.uses_permission]]
++name = "android.permission.READ_MEDIA_AUDIO"
++
++[[package.metadata.android.uses_permission]]
++name = "android.permission.READ_EXTERNAL_STORAGE"
 +
 +[package.metadata.android.sdk]
 +min_sdk_version = 26
@@ -334,10 +340,10 @@ index 0000000..ba8c7a7
 +}
 diff --git a/src/android/layout.rs b/src/android/layout.rs
 new file mode 100644
-index 0000000..cfffeea
+index 0000000..883edf9
 --- /dev/null
 +++ b/src/android/layout.rs
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,522 @@
 +//! Android: keep the app clear of the status bar, navigation bar and display cutout, and
 +//! scale the desktop layout down so it fits a phone's screen. Both happen in
 +//! `ui::App::raw_input_hook`, before egui lays out a frame.
@@ -464,6 +470,13 @@ index 0000000..cfffeea
 +            let _ = env.exception_clear();
 +        }
 +    };
++    // The window draws behind both bars: no translucent-bar flags, the bars' own backgrounds
++    // drawn transparent, laid out in the whole screen with no limits.
++    step("window flags", &mut |env| {
++        env.call_method(&window, "clearFlags", "(I)V", &[JValue::Int(0x0400_0000 | 0x0800_0000)])?;
++        env.call_method(&window, "addFlags", "(I)V", &[JValue::Int((0x8000_0000u32 | 0x100 | 0x200) as i32)])?;
++        Ok(())
++    });
 +    step("bar colours", &mut |env| {
 +        env.call_method(&window, "setStatusBarColor", "(I)V", &[JValue::Int(0)])?;
 +        env.call_method(&window, "setNavigationBarColor", "(I)V", &[JValue::Int(0)])?;
@@ -482,13 +495,6 @@ index 0000000..cfffeea
 +            env.call_method(&window, "setDecorFitsSystemWindows", "(Z)V", &[JValue::Bool(0)])?;
 +            Ok(())
 +        });
-+    } else {
-+        step("system ui", &mut |env| {
-+            let decor = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
-+            // LAYOUT_STABLE | LAYOUT_HIDE_NAVIGATION | LAYOUT_FULLSCREEN
-+            env.call_method(&decor, "setSystemUiVisibility", "(I)V", &[JValue::Int(0x100 | 0x200 | 0x400)])?;
-+            Ok(())
-+        });
 +    }
 +    if sdk >= 28 {
 +        step("cutout", &mut |env| {
@@ -499,6 +505,8 @@ index 0000000..cfffeea
 +            Ok(())
 +        });
 +    }
++    // Also on 30+: the old layout flags are still honoured and say the same thing.
++    set_bars_visibility(&mut env, &window, false);
 +}
 +
 +fn read(env: &mut jni::JNIEnv, activity: &jni::objects::JObject) -> jni::errors::Result<Option<[i32; 4]>> {
@@ -536,8 +544,17 @@ index 0000000..cfffeea
 +}
 +
 +pub fn apply(ctx: &egui::Context, raw: &mut egui::RawInput) {
-+    LAST_FRAME.store(clock_ms(), Relaxed);
++    LAST_FRAME.store(clock_ms(), std::sync::atomic::Ordering::SeqCst);
++    while TICKING.load(std::sync::atomic::Ordering::SeqCst) {
++        std::thread::sleep(Duration::from_millis(1));
++    }
++    if let Some(t) = raw.time {
++        *FRAME_TIME.lock().unwrap() = Some((t, Instant::now()));
++    }
 +    if let Some(text) = PASTE.lock().unwrap().take() {
++        if let Some(id) = *LAST_FIELD.lock().unwrap() {
++            ctx.memory_mut(|m| m.request_focus(id));
++        }
 +        raw.events.push(egui::Event::Paste(text));
 +    }
 +    let Some(full) = raw.screen_rect else { return };
@@ -587,8 +604,60 @@ index 0000000..cfffeea
 +static PASTE: Mutex<Option<String>> = Mutex::new(None);
 +/// The field the bubble is open for, and where its top edge is.
 +static BUBBLE: Mutex<Option<(egui::Id, egui::Rect)>> = Mutex::new(None);
++/// The field a Paste menu was last opened for, which gets the text.
++static LAST_FIELD: Mutex<Option<egui::Id>> = Mutex::new(None);
 +/// Whether the current press has already been looked at (one bubble per press).
 +static PRESS_SEEN: AtomicBool = AtomicBool::new(false);
++
++/// Text chosen with Android's Paste menu, for the focused field.
++pub fn queue_paste(text: String) {
++    *PASTE.lock().unwrap() = Some(text);
++}
++
++/// Whether the audio-reading permission is granted; with `ask`, asks for it when it is not.
++pub fn audio_permission(ask: bool) -> bool {
++    use jni::objects::{JObject, JValue};
++    let (vm, activity) = raw();
++    if vm == 0 || activity == 0 {
++        return true;
++    }
++    // SAFETY: both pointers come from the running activity and stay valid for the process.
++    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }) else { return true };
++    let Ok(mut env) = vm.attach_current_thread() else { return true };
++    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
++    let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I").and_then(|v| v.i()).unwrap_or(26);
++    let name = if sdk >= 33 { "android.permission.READ_MEDIA_AUDIO" } else { "android.permission.READ_EXTERNAL_STORAGE" };
++    let granted = (|| -> jni::errors::Result<bool> {
++        let n = env.new_string(name)?;
++        Ok(env.call_method(&activity, "checkSelfPermission", "(Ljava/lang/String;)I", &[JValue::Object(&n)])?.i()? == 0)
++    })()
++    .unwrap_or_else(|e| {
++        log::warn!("permission check: {e}");
++        let _ = env.exception_clear();
++        true
++    });
++    if !granted && ask {
++        if let Some(app) = app() {
++            app.run_on_java_main_thread(Box::new(move || {
++                let (vm, activity) = raw();
++                let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }) else { return };
++                let Ok(mut env) = vm.attach_current_thread() else { return };
++                let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
++                let r = (|| -> jni::errors::Result<()> {
++                    let n = env.new_string(name)?;
++                    let arr = env.new_object_array(1, "java/lang/String", &n)?;
++                    env.call_method(&activity, "requestPermissions", "([Ljava/lang/String;I)V", &[JValue::Object(&arr), JValue::Int(8)])?;
++                    Ok(())
++                })();
++                if let Err(e) = r {
++                    log::warn!("permission request: {e}");
++                    let _ = env.exception_clear();
++                }
++            }));
++        }
++    }
++    granted
++}
 +
 +/// What is on the system clipboard, as text.
 +pub fn clipboard_text() -> Option<String> {
@@ -641,6 +710,11 @@ index 0000000..cfffeea
 +    let (down, start, origin, here) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.press_start_time(), i.pointer.press_origin(), i.pointer.latest_pos()));
 +    if !down {
 +        PRESS_SEEN.store(false, Relaxed);
++    } else if field.is_some() && !PRESS_SEEN.load(Relaxed) {
++        // A held press makes no events, so ask for the frames that notice it has gone on long.
++        ctx.request_repaint_after(Duration::from_millis(80));
++    }
++    if !down {
 +    } else if let (Some(id), Some(start), Some(origin), Some(here)) = (field, start, origin, here)
 +        && now - start > 0.45
 +        && origin.distance(here) < 12.0
@@ -648,7 +722,12 @@ index 0000000..cfffeea
 +        && let Some(r) = ctx.read_response(id)
 +        && r.rect.expand(6.0).contains(origin)
 +    {
-+        *BUBBLE.lock().unwrap() = Some((id, r.rect));
++        let ppp = ctx.pixels_per_point();
++        *LAST_FIELD.lock().unwrap() = Some(id);
++        // Android's own menu when the bridge is up; otherwise the app's own bubble.
++        if !(crate::media::native_ready() && crate::media::show_paste((r.rect.left() * ppp) as i32, (r.rect.bottom() * ppp) as i32)) {
++            *BUBBLE.lock().unwrap() = Some((id, r.rect));
++        }
 +    }
 +
 +    let Some((id, rect)) = *BUBBLE.lock().unwrap() else { return };
@@ -676,6 +755,116 @@ index 0000000..cfffeea
 +    } else if ctx.input(|i| i.pointer.any_pressed()) && !area.response.rect.contains(ctx.input(|i| i.pointer.latest_pos()).unwrap_or_default()) && !rect.contains(ctx.input(|i| i.pointer.latest_pos()).unwrap_or_default()) {
 +        *BUBBLE.lock().unwrap() = None;
 +    }
++}
++
++
++// ---- Bars that hide by themselves (the full-screen player) ---------------------------------
++
++/// LAYOUT_STABLE | LAYOUT_HIDE_NAVIGATION | LAYOUT_FULLSCREEN: draw behind the bars.
++const LAYOUT_FLAGS: i32 = 0x100 | 0x200 | 0x400;
++/// HIDE_NAVIGATION | FULLSCREEN | IMMERSIVE_STICKY: the bars go away; a swipe from the edge brings them back.
++const HIDE_FLAGS: i32 = 0x2 | 0x4 | 0x1000;
++
++static BARS_HIDDEN: AtomicBool = AtomicBool::new(false);
++/// The egui time of the last touch.
++static LAST_TOUCH: Mutex<f64> = Mutex::new(0.0);
++/// Seconds without a touch before the bars go.
++const IDLE_SECS: f64 = 4.0;
++
++fn set_bars_visibility(env: &mut jni::JNIEnv, window: &jni::objects::JObject, hidden: bool) {
++    use jni::objects::JValue;
++    let flags = LAYOUT_FLAGS | if hidden { HIDE_FLAGS } else { 0 };
++    let r = env
++        .call_method(window, "getDecorView", "()Landroid/view/View;", &[])
++        .and_then(|d| d.l())
++        .and_then(|decor| env.call_method(&decor, "setSystemUiVisibility", "(I)V", &[JValue::Int(flags)]));
++    if let Err(e) = r {
++        log::warn!("system bars: {e}");
++        let _ = env.exception_clear();
++    }
++}
++
++fn apply_bars(hidden: bool) {
++    let Some(app) = app() else { return };
++    app.run_on_java_main_thread(Box::new(move || {
++        use jni::objects::JObject;
++        let (vm, activity) = raw();
++        if vm == 0 || activity == 0 {
++            return;
++        }
++        // SAFETY: both pointers come from the running activity and stay valid for the process.
++        let Ok(vm) = (unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }) else { return };
++        let Ok(mut env) = vm.attach_current_thread() else { return };
++        let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
++        let Ok(window) = env.call_method(&activity, "getWindow", "()Landroid/view/Window;", &[]).and_then(|w| w.l()) else {
++            let _ = env.exception_clear();
++            return;
++        };
++        set_bars_visibility(&mut env, &window, hidden);
++    }));
++}
++
++/// Call every frame. While `wanted` (the full-screen player is open) the status bar and the
++/// navigation bar hide after a few seconds without a touch, and come back on the next one.
++pub fn idle_bars(ctx: &egui::Context, wanted: bool) {
++    let now = ctx.input(|i| i.time);
++    let touched = ctx.input(|i| i.pointer.any_down() || i.pointer.any_pressed() || i.pointer.is_moving() || !i.events.is_empty() && i.pointer.any_released());
++    if touched {
++        *LAST_TOUCH.lock().unwrap() = now;
++    }
++    let idle = now - *LAST_TOUCH.lock().unwrap();
++    let hide = wanted && idle > IDLE_SECS;
++    if hide != BARS_HIDDEN.swap(hide, Relaxed) {
++        apply_bars(hide);
++    }
++    if wanted && !hide {
++        ctx.request_repaint_after(Duration::from_millis(500));
++    }
++}
++
++// ---- The player's logic with no window -----------------------------------------------------
++//
++// When the app is in the background Android takes the window away and eframe stops running
++// frames, and with them the player's own logic (the next song, the previous and next buttons
++// of the system media card). So a thread runs that logic (`run_logic` with no window, the way
++// the tray build does) whenever no frame has been drawn for a while. A frame waits for a
++// running tick to finish, and a tick never starts in a frame's time, so the two never overlap.
++
++struct AppPtr(*mut crate::ui::App);
++// SAFETY: the pointer is only used while `TICKING` is set, and frames wait for it to clear.
++unsafe impl Send for AppPtr {}
++
++static TICKING: AtomicBool = AtomicBool::new(false);
++/// The egui time of the last frame and when it was.
++static FRAME_TIME: Mutex<Option<(f64, Instant)>> = Mutex::new(None);
++
++pub fn headless(app: *mut crate::ui::App, ctx: egui::Context) {
++    let app = AppPtr(app);
++    let _ = std::thread::Builder::new().name("background-logic".into()).spawn(move || {
++        let app = app;
++        loop {
++            std::thread::sleep(Duration::from_millis(100));
++            if LAST_FRAME.load(Relaxed) == 0 || drawing() {
++                continue;
++            }
++            TICKING.store(true, std::sync::atomic::Ordering::SeqCst);
++            if drawing() {
++                TICKING.store(false, std::sync::atomic::Ordering::SeqCst);
++                continue;
++            }
++            let Some((t0, at)) = *FRAME_TIME.lock().unwrap() else {
++                TICKING.store(false, std::sync::atomic::Ordering::SeqCst);
++                continue;
++            };
++            let now = t0 + at.elapsed().as_secs_f64();
++            let ptr = &app;
++            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++                // SAFETY: see `AppPtr`; the App is boxed by eframe for the life of the process.
++                unsafe { (*ptr.0).run_logic(&ctx, now, false) };
++            }));
++            TICKING.store(false, std::sync::atomic::Ordering::SeqCst);
++        }
++    });
 +}
 diff --git a/src/android/login.rs b/src/android/login.rs
 new file mode 100644
@@ -924,10 +1113,10 @@ index 0000000..8a4ead2
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
-index 0000000..dde5057
+index 0000000..bf856ae
 --- /dev/null
 +++ b/src/android/media.rs
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,249 @@
 +//! Android media session: makes Seven a music app to the system, so playing in the
 +//! background shows the media card (notification shade, lock screen, the phone's dynamic
 +//! bar) with the title, artist, cover and the play / pause / previous / next buttons.
@@ -1045,6 +1234,10 @@ index 0000000..dde5057
 +fn poll_loop(tx: Sender<MediaControlEvent>, wake: impl Fn() + Send + 'static) {
 +    loop {
 +        std::thread::sleep(Duration::from_millis(150));
++        if let Some(text) = take_paste() {
++            crate::layout::queue_paste(text);
++            wake();
++        }
 +        let code = bridge(|env, b| Ok(env.call_method(b, "poll", "()I", &[])?.i()?)).unwrap_or(0);
 +        let ev = match code {
 +            1 => MediaControlEvent::Play,
@@ -1075,6 +1268,32 @@ index 0000000..dde5057
 +        let _ = tx.send(ev);
 +        wake();
 +    }
++}
++
++/// Whether the Java bridge is up (so Android's own Paste menu can be used).
++pub fn native_ready() -> bool {
++    BRIDGE.lock().unwrap().is_some()
++}
++
++/// Open Android's own "Paste" menu below the window point (x, y), in pixels.
++pub fn show_paste(x: i32, y: i32) -> bool {
++    bridge(|env, b| {
++        env.call_method(b, "showPaste", "(II)V", &[JValue::Int(x), JValue::Int(y)])?;
++        Ok(())
++    })
++    .is_some()
++}
++
++fn take_paste() -> Option<String> {
++    bridge(|env, b| {
++        let s = env.call_method(b, "takePaste", "()Ljava/lang/String;", &[])?.l()?;
++        if s.is_null() {
++            return Ok(None);
++        }
++        let s: String = env.get_string(&jni::objects::JString::from(s))?.into();
++        Ok(Some(s))
++    })
++    .flatten()
 +}
 +
 +pub struct Media {
@@ -1199,7 +1418,7 @@ index 0000000..2bb3a33
 +
 +pub fn child_main(_profile_dir: PathBuf) {}
 diff --git a/src/downloads.rs b/src/downloads.rs
-index 7ad06c7..96f8b7e 100644
+index 7ad06c7..55dab91 100644
 --- a/src/downloads.rs
 +++ b/src/downloads.rs
 @@ -49,6 +49,10 @@ pub fn default_folder() -> PathBuf {
@@ -1222,8 +1441,45 @@ index 7ad06c7..96f8b7e 100644
              set_folder(dir);
              ctx.request_repaint();
          }
+@@ -497,6 +501,24 @@ pub fn scan_device(ctx: &egui::Context) {
+     }
+     let ctx = ctx.clone();
+     std::thread::spawn(move || {
++        // Android: the music on the phone needs the audio permission; ask, then wait for the answer.
++        #[cfg(target_os = "android")]
++        {
++            let mut asked = false;
++            for _ in 0..180 {
++                if crate::layout::audio_permission(!asked) {
++                    break;
++                }
++                asked = true;
++                std::thread::sleep(std::time::Duration::from_millis(500));
++            }
++            if !crate::layout::audio_permission(false) {
++                log::warn!("local scan: no permission to read the music");
++                SCANNING.store(false, Relaxed);
++                ctx.request_repaint();
++                return;
++            }
++        }
+         let found = scan_device_now();
+         log::info!("local scan: {found} new songs");
+         rebuild_local();
+@@ -586,6 +608,11 @@ fn scan_device_now() -> usize {
+         roots.extend(u.audio_dir().map(Path::to_path_buf));
+         roots.extend(u.download_dir().map(Path::to_path_buf));
+     }
++    // `directories` knows nothing of Android: the shared folders are named here.
++    #[cfg(target_os = "android")]
++    for dir in ["Music", "Download", "Downloads", "Documents", "Audiobooks", "Podcasts"] {
++        roots.push(PathBuf::from("/storage/emulated/0").join(dir));
++    }
+     roots.push(folder());
+     roots.sort();
+     roots.dedup();
 diff --git a/src/main.rs b/src/main.rs
-index 01ae921..9560c78 100644
+index 01ae921..65bee53 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,5 +1,11 @@
@@ -1345,7 +1601,22 @@ index 01ae921..9560c78 100644
  
          let data_dir = data_dir();
          let (resp_tx, resp_rx) = unbounded();
-@@ -445,12 +501,22 @@ fn data_dir() -> std::path::PathBuf {
+@@ -273,7 +329,13 @@ fn main() -> eframe::Result {
+     let run = eframe::run_native(
+         "Seven",
+         options,
+-        Box::new(|cc| Ok(Box::new(create_app(cc)?))),
++        Box::new(|cc| {
++            let mut app = Box::new(create_app(cc)?);
++            // Android: the player's logic keeps running with no window (see layout.rs).
++            #[cfg(target_os = "android")]
++            layout::headless(&mut *app as *mut ui::App, cc.egui_ctx.clone());
++            Ok(app)
++        }),
+     );
+     #[cfg(target_os = "linux")]
+     {
+@@ -445,12 +507,22 @@ fn data_dir() -> std::path::PathBuf {
      if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
          return d.into();
      }
@@ -1394,7 +1665,7 @@ index 06f1549..785d4a2 100644
                  *slot.lock().unwrap() = Some(files);
                  ctx.request_repaint();
 diff --git a/src/ui/fx.rs b/src/ui/fx.rs
-index d9787e6..0f1c9e4 100644
+index d9787e6..c677dc3 100644
 --- a/src/ui/fx.rs
 +++ b/src/ui/fx.rs
 @@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
@@ -1428,11 +1699,62 @@ index d9787e6..0f1c9e4 100644
  }
  
  /// Called by a playlist or album with its title, for the pinned head below.
+@@ -590,10 +596,13 @@ pub fn pinned_head(app: &App, ui: &mut Ui, page: &Page, inner: Rect, scroll_y: f
+                 // Climbs with the page until the line is level with the pinned name, then stays.
+                 let size = 34.0 - 4.0 * m;
+                 let y = top.max(inner.top() + 13.0) + (34.0 - size) * 0.5 - 5.0 * m;
++                text_shadow(ui, pos2(x, y), egui::Align2::LEFT_TOP, &title, theme::bold(size), k * a_greet);
+                 ui.painter().text(pos2(x, y), egui::Align2::LEFT_TOP, title, theme::bold(size), theme::with_alpha(theme::text(), a_greet));
+             }
+             if a_home > 0.0 {
+-                ui.painter().text(pos2(x, inner.top() + 30.0 + 6.0 * (1.0 - a_home)), egui::Align2::LEFT_CENTER, "Home", theme::bold(30.0), theme::with_alpha(theme::text(), a_home));
++                let at = pos2(x, inner.top() + 30.0 + 6.0 * (1.0 - a_home));
++                text_shadow(ui, at, egui::Align2::LEFT_CENTER, "Home", theme::bold(30.0), a_home);
++                ui.painter().text(at, egui::Align2::LEFT_CENTER, "Home", theme::bold(30.0), theme::with_alpha(theme::text(), a_home));
+             }
+         }
+         Page::Album(_) | Page::Playlist(_) | Page::LocalPlaylist(_) => {
+@@ -604,12 +613,25 @@ pub fn pinned_head(app: &App, ui: &mut Ui, page: &Page, inner: Rect, scroll_y: f
+             let Some(title) = ctx.data(|d| d.get_temp::<String>(Id::new("fx-pin-title"))) else { return };
+             scrim(ui, inner, ground, k * 0.96);
+             let rise = 8.0 * (1.0 - k);
+-            ui.painter().text(pos2(left, inner.top() + 28.0 + rise), egui::Align2::LEFT_CENTER, title, theme::bold(24.0), theme::with_alpha(theme::text(), k));
++            let at = pos2(left, inner.top() + 28.0 + rise);
++            text_shadow(ui, at, egui::Align2::LEFT_CENTER, &title, theme::bold(24.0), k);
++            ui.painter().text(at, egui::Align2::LEFT_CENTER, title, theme::bold(24.0), theme::with_alpha(theme::text(), k));
+         }
+         _ => {}
+     }
+ }
+ 
++/// A soft dark glow behind a line of text pinned over the page, so it reads over whatever
++/// scrolls under it (there is no fade across the top any more).
++fn text_shadow(ui: &Ui, at: Pos2, anchor: egui::Align2, text: &str, font: egui::FontId, strength: f32) {
++    if strength <= 0.01 {
++        return;
++    }
++    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::WHITE);
++    let rect = anchor.anchor_size(at, galley.size());
++    widgets::soft_shadow(ui, rect.shrink2(vec2(2.0, 4.0)), 12.0, 30.0, 0.55 * strength.clamp(0.0, 1.0));
++}
++
+ /// The listener's portrait at the top right of every page; a tap opens Settings, where
+ /// the name and photo are changed.
+ pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
+@@ -617,6 +639,8 @@ pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
+     let resp = ui.interact(rect, Id::new("fx-profile-button"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+     let glow = theme::anim_bool(ui.ctx(), "fx-profile-button-h", resp.hovered(), 0.15);
+     let grown = 36.0 + 3.0 * glow;
++    // A soft shadow behind the portrait, so it reads over the pictures and rows under it.
++    widgets::soft_shadow(ui, rect.shrink(3.0), 18.0, 24.0, 0.5);
+     avatar(app, ui, Rect::from_center_size(rect.center(), vec2(grown, grown)));
+     if resp.clicked() {
+         // Lands on the Account group, which stands first in Settings.
 diff --git a/src/ui/hero.rs b/src/ui/hero.rs
-index 96ef52a..7c66663 100644
+index 96ef52a..175d9a5 100644
 --- a/src/ui/hero.rs
 +++ b/src/ui/hero.rs
-@@ -548,6 +548,146 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -548,6 +548,148 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
      }
  }
  
@@ -1514,7 +1836,9 @@ index 96ef52a..7c66663 100644
 +        // A little shade at the top for the mark and the portrait, and the long melt at the foot.
 +        let fade = Rect::from_min_max(pos2(card.left(), card.top() + card.height() * 0.38), pos2(card.right(), card.bottom() + 1.0));
 +        shell::vgradient(ui.painter(), fade, Color32::TRANSPARENT, ground);
-+        shell::mark(ui, Rect::from_min_size(pos2(card.left() + 20.0, flow.top() + 14.0), vec2(40.0, 40.0)), Color32::WHITE);
++        let mark_at = Rect::from_min_size(pos2(card.left() + 20.0, flow.top() + 14.0), vec2(40.0, 40.0));
++        widgets::soft_shadow(ui, mark_at.shrink(6.0), 14.0, 26.0, 0.5);
++        shell::mark(ui, mark_at, Color32::WHITE);
 +
 +        // Words, stacked up from the Play pill.
 +        let x = card.left() + 20.0;
@@ -1593,7 +1917,7 @@ index 8425182..616e1e4 100644
                  None => Ok(None),
                  Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index b5aeb32..29d84ee 100644
+index b5aeb32..4789052 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -44,7 +44,7 @@ use std::time::Duration;
@@ -1648,15 +1972,16 @@ index b5aeb32..29d84ee 100644
              m.set_playing(playing);
          }
          self.request_lyric_extras();
-@@ -2500,6 +2520,7 @@ impl eframe::App for App {
+@@ -2500,6 +2520,8 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
 +        crate::layout::paste_popup(&ctx);
++        crate::layout::idle_bars(&ctx, self.np_open);
          self.shortcuts(&ctx);
          let now = ctx.input(|i| i.time);
          let screen = ctx.content_rect();
-@@ -2553,7 +2574,9 @@ impl eframe::App for App {
+@@ -2553,7 +2575,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -1667,7 +1992,7 @@ index b5aeb32..29d84ee 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // The mini player, or nothing but the background while the window changes size.
          let layout = self.mini.layout(&ctx);
-@@ -2561,7 +2584,7 @@ impl eframe::App for App {
+@@ -2561,7 +2585,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -1676,7 +2001,7 @@ index b5aeb32..29d84ee 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2572,7 +2595,7 @@ impl eframe::App for App {
+@@ -2572,7 +2596,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -1685,7 +2010,7 @@ index b5aeb32..29d84ee 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2591,6 +2614,13 @@ impl eframe::App for App {
+@@ -2591,6 +2615,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -1699,7 +2024,7 @@ index b5aeb32..29d84ee 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2615,13 +2645,15 @@ impl eframe::App for App {
+@@ -2615,13 +2646,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -1719,7 +2044,7 @@ index b5aeb32..29d84ee 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2632,6 +2664,7 @@ impl eframe::App for App {
+@@ -2632,6 +2665,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -1727,7 +2052,7 @@ index b5aeb32..29d84ee 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2646,7 +2679,11 @@ impl eframe::App for App {
+@@ -2646,7 +2680,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -1740,7 +2065,7 @@ index b5aeb32..29d84ee 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2696,6 +2733,20 @@ impl eframe::App for App {
+@@ -2696,6 +2734,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
