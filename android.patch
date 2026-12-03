@@ -340,10 +340,10 @@ index 0000000..ba8c7a7
 +}
 diff --git a/src/android/layout.rs b/src/android/layout.rs
 new file mode 100644
-index 0000000..a50fcc4
+index 0000000..d2485ca
 --- /dev/null
 +++ b/src/android/layout.rs
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,627 @@
 +//! Android: keep the app clear of the status bar, navigation bar and display cutout, and
 +//! scale the desktop layout down so it fits a phone's screen. Both happen in
 +//! `ui::App::raw_input_hook`, before egui lays out a frame.
@@ -424,6 +424,16 @@ index 0000000..a50fcc4
 +pub fn bleed(ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
 +    let [l, t, r, b] = inset_pts(ctx);
 +    egui::Rect::from_min_max(egui::pos2(rect.left() - l, rect.top() - t), egui::pos2(rect.right() + r, rect.bottom() + b))
++}
++
++/// A painter on `layer` that reaches the whole window, behind the status and navigation bars
++/// too. `Context::layer_painter` is clipped to the content rectangle, which stops at the bars
++/// (this app shrinks it by their size), so a background or a fade painted with it ended in a
++/// black strip there; this one opens the clip to the window.
++pub fn window_painter(ctx: &egui::Context, layer: egui::LayerId) -> egui::Painter {
++    let mut painter = ctx.layer_painter(layer);
++    painter.set_clip_rect(bleed(ctx, ctx.content_rect()));
++    painter
 +}
 +
 +/// The JavaVM and activity pointers, as numbers (0 before `init`).
@@ -1973,7 +1983,7 @@ index 06f1549..785d4a2 100644
                  *slot.lock().unwrap() = Some(files);
                  ctx.request_repaint();
 diff --git a/src/ui/fx.rs b/src/ui/fx.rs
-index d9787e6..0bc0c10 100644
+index d9787e6..79c4f75 100644
 --- a/src/ui/fx.rs
 +++ b/src/ui/fx.rs
 @@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
@@ -2003,7 +2013,7 @@ index d9787e6..0bc0c10 100644
 +    let r = Rect::from_min_max(pos2(left, inner.top() - bar), pos2(inner.right() + 24.0, inner.top() + 84.0));
 +    // The layer's own painter: a ui's painter is clipped to the page (below the status bar),
 +    // which is what cut the fade off under the bar instead of letting it reach the top edge.
-+    shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(r), r, theme::with_alpha(ground, strength), Color32::TRANSPARENT);
++    shell::vgradient(&crate::layout::window_painter(ui.ctx(), ui.layer_id()).with_clip_rect(r), r, theme::with_alpha(ground, strength), Color32::TRANSPARENT);
  }
  
  /// Called by a playlist or album with its title, for the pinned head below.
@@ -2050,10 +2060,19 @@ index d9787e6..0bc0c10 100644
  /// the name and photo are changed.
  pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
 diff --git a/src/ui/hero.rs b/src/ui/hero.rs
-index 96ef52a..a7c1556 100644
+index 96ef52a..f40ac89 100644
 --- a/src/ui/hero.rs
 +++ b/src/ui/hero.rs
-@@ -548,6 +548,159 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -444,7 +444,7 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
+         let wash_top = (greet.top() - 18.0).min(screen.top());
+         let wash_bottom = card.bottom() + 170.0;
+         let wash = Rect::from_min_max(pos2(screen.left(), wash_top), pos2(ui.clip_rect().right().max(screen.left() + 1.0), wash_bottom));
+-        let mut wp = ctx.layer_painter(ui.layer_id()).with_clip_rect(wash);
++        let mut wp = crate::layout::window_painter(&ctx, ui.layer_id()).with_clip_rect(wash);
+         wp.set_opacity(ui.opacity());
+         shell::vgradient(&wp, wash, wash_top_c, ground);
+         // What the card has to end on at its foot: the wash's colour there.
+@@ -548,6 +548,162 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
      }
  }
  
@@ -2137,16 +2156,19 @@ index 96ef52a..a7c1556 100644
 +        shell::vgradient(ui.painter(), fade, Color32::TRANSPARENT, ground);
 +        let mark_at = Rect::from_min_size(pos2(card.left() + 20.0, flow.top() + 14.0), vec2(40.0, 40.0));
 +        // The top of the picture melts into the page colour, up to the very edge of the window
-+        // (behind the status bar), so the logo and the portrait read without a shadow.
++        // (behind the status bar), so the logo and the portrait read without a shadow. One mesh
++        // with a smooth curve: bands stacked one above the other left a hairline at each seam.
 +        {
-+            const STEPS: usize = 10;
++            const STEPS: usize = 24;
 +            let depth = (card.height() * 0.3).clamp(120.0, 190.0);
-+            for i in 0..STEPS {
-+                let (t0, t1) = (i as f32 / STEPS as f32, (i + 1) as f32 / STEPS as f32);
-+                let a = |t: f32| 0.96 * (1.0 - t * t * (3.0 - 2.0 * t));
-+                let band = Rect::from_min_max(pos2(card.left(), card.top() + depth * t0), pos2(card.right(), card.top() + depth * t1 + 0.5));
-+                shell::vgradient(ui.painter(), band, theme::with_alpha(ground, a(t0)), theme::with_alpha(ground, a(t1)));
-+            }
++            let stops: Vec<(f32, Color32)> = (0..=STEPS)
++                .map(|i| {
++                    let t = i as f32 / STEPS as f32;
++                    let a = 0.96 * (1.0 - t * t * (3.0 - 2.0 * t));
++                    (card.top() + depth * t, theme::with_alpha(ground, a))
++                })
++                .collect();
++            shell::vgradient_stops(ui.painter(), card.left(), card.right(), &stops);
 +        }
 +        shell::mark(ui, mark_at, Color32::WHITE);
 +
@@ -2414,7 +2436,7 @@ index b5aeb32..4789052 100644
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index d5adb12..959f2fb 100644
+index d5adb12..6566b3a 100644
 --- a/src/ui/nowplaying.rs
 +++ b/src/ui/nowplaying.rs
 @@ -65,6 +65,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
@@ -2431,7 +2453,7 @@ index d5adb12..959f2fb 100644
                  super::titlebar::drag_area(ui, Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT)), "now-playing");
              }
 -            let painter = ui.painter_at(rect);
-+            let painter = ctx.layer_painter(ui.layer_id()).with_clip_rect(bg);
++            let painter = crate::layout::window_painter(ctx, ui.layer_id()).with_clip_rect(bg);
              // Clock mode: plain black (OLED), no artwork, no scrim.
              if app.clock_mode {
 -                painter.rect_filled(rect, 0.0, Color32::BLACK);
@@ -2521,9 +2543,21 @@ index d5adb12..959f2fb 100644
      let look = app.look();
      let cs = &look.cover;
      let area = ui.max_rect();
+@@ -1315,9 +1324,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
+     } else {
+         Rect::from_center_size(pos2(0.5, 0.5), vec2(b / a, 1.0))
+     };
+-    let screen = ui.ctx().content_rect();
+-    ui.ctx()
+-        .layer_painter(ui.layer_id())
++    let screen = crate::layout::bleed(ui.ctx(), ui.ctx().content_rect());
++    crate::layout::window_painter(ui.ctx(), ui.layer_id())
+         .with_clip_rect(screen)
+         .add(egui::epaint::RectShape::filled(rect, 0.0, tint).with_texture(clip.id, uv));
+ }
 diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
 new file mode 100644
-index 0000000..9a464ac
+index 0000000..b26dba4
 --- /dev/null
 +++ b/src/ui/nowplaying/phone.rs
 @@ -0,0 +1,345 @@
@@ -2552,7 +2586,7 @@ index 0000000..9a464ac
 +    let tab = view(app, &ctx);
 +    let art = tab == NpTab::Art;
 +    let upright = crate::layout::portrait();
-+    let painter = ctx.layer_painter(ui.layer_id()).with_clip_rect(bleed);
++    let painter = crate::layout::window_painter(&ctx, ui.layer_id()).with_clip_rect(bleed);
 +
 +    // Where things stand. Everything from the seek line down is the same stack in both
 +    // orientations; only the column's left and right edges differ.
@@ -3125,7 +3159,7 @@ index 88cccbd..1b2ba93 100644
              super::fx::pick_photo(app.backend.data_dir());
          }
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index 0f48cdb..d681a07 100644
+index 0f48cdb..8054712 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -17,6 +17,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -3184,25 +3218,95 @@ index 0f48cdb..d681a07 100644
      let min = shape.min_width();
      if width < 1024.0 {
          return min;
-@@ -118,7 +160,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -80,6 +122,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+         ui.ctx().request_repaint();
+     }
+     ui.set_opacity(0.15 + 0.85 * t);
++    // Where the page's first row would stand (before any head above the scroll is drawn).
++    let page_top = ui.cursor().top();
+     // Cards entering one after another (see `fx::enter`) count from the page's opening.
+     super::fx::begin_page(ui.ctx(), if soft { 99.0 } else if app.page_changed < 0.0 { 0.0 } else { now - app.page_changed });
+     let page = app.page.clone();
+@@ -114,12 +158,35 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+     // its first frame, and the backdrop glow that follows it must not shrink with it.
+     let panel_right = ui.max_rect().right();
+     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("page-panel-right"), panel_right));
+-    let out = area.show(ui, |ui| {
++    // Android: the page scrolls the window's whole height, under the status bar and the gesture
++    // bar, while its first row still stands below the status bar and its last one clears the
++    // bottom. A head above the scroll (Search, Settings) keeps the top where it is.
++    let (top_ext, bottom_ext) = if cfg!(target_os = "android") {
++        let window = crate::layout::bleed(ui.ctx(), ui.ctx().content_rect());
++        let avail = ui.available_rect_before_wrap();
++        let head_drawn = ui.cursor().top() > page_top + 0.5;
++        (if head_drawn { 0.0 } else { (avail.top() - window.top()).max(0.0) }, (window.bottom() - avail.bottom()).max(0.0))
++    } else {
++        (0.0, 0.0)
++    };
++    let region = {
++        let mut r = ui.available_rect_before_wrap();
++        r.min.y -= top_ext;
++        r.max.y += bottom_ext;
++        r
++    };
++    let opacity = 0.15 + 0.85 * t;
++    let out = ui.scope_builder(egui::UiBuilder::new().max_rect(region).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
++        // The scroll area's clip follows its ui's: open it to the whole region.
++        ui.set_clip_rect(region);
++        ui.set_opacity(opacity);
++        area.show(ui, |ui| {
          // The panel reaches the window's side so egui's own bar sits flush with it; the
          // content keeps its measured right edge instead of following the panel.
          // Settings runs on to the portrait's right edge (the portrait sits 28 px in).
 -        let right_gap = if page == Page::Settings { SETTINGS_RIGHT_GAP } else { 48.0 };
 +        let right_gap = if crate::layout::portrait() { 14.0 } else if page == Page::Settings { SETTINGS_RIGHT_GAP } else { 48.0 };
          ui.set_max_width((ui.available_width() - right_gap).max(0.0));
++        ui.add_space(top_ext);
          ui.add_space(18.0 * (1.0 - t));
          // The sidebar's other entries, for the pages the Library tab owns.
-@@ -141,7 +183,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+         if super::tabbar::lit_tab(&page) == Some(2) {
+@@ -141,15 +208,19 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
              Page::Transfer => super::transfer::page(app, ui, now),
          }
          // Room to scroll the last rows clear of the player's frosted strip.
 -        ui.add_space(96.0 + 24.0);
-+        ui.add_space(app.bar_height() + 42.0);
-     });
+-    });
++        ui.add_space(app.bar_height() + 42.0 + bottom_ext);
++        })
++    })
++    .inner;
++    // The page without the stretch under the bars: where its heads, avatar and bars stand.
++    let safe = Rect::from_min_max(pos2(out.inner_rect.left(), out.inner_rect.top() + top_ext), pos2(out.inner_rect.right(), out.inner_rect.bottom() - bottom_ext));
      // What stays at the top as the page scrolls (Home's mark turning into its name, a
      // playlist's title).
-@@ -851,17 +893,24 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+-    super::fx::pinned_head(app, ui, &page, out.inner_rect, out.state.clamped_offset().y);
++    super::fx::pinned_head(app, ui, &page, safe, out.state.clamped_offset().y);
+     // Not on Search: its box and chips own that corner.
+     if !matches!(page, Page::Search(_)) {
+         // On Settings the portrait keeps the title's line, which is above the scroll.
+-        let corner = if settings_head_shown { Rect::from_min_max(pos2(out.inner_rect.left(), panel_top), out.inner_rect.right_bottom()) } else { out.inner_rect };
++        let corner = if settings_head_shown { Rect::from_min_max(pos2(safe.left(), panel_top), safe.right_bottom()) } else { safe };
+         super::fx::profile_button(app, ui, corner);
+     }
+     // Rows scrolling out of sight soften into the page's own ground at the edges: below
+@@ -169,12 +240,13 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+         if matches!(page, Page::Library(_) | Page::Search(_) | Page::Settings | Page::Downloads | Page::Local | Page::Transfer) {
+             let above = (off / 40.0).clamp(0.0, 1.0);
+             if above > 0.0 {
+-                let band = Rect::from_min_max(r.left_top(), pos2(r.right(), r.top() + 28.0));
+-                super::shell::vgradient(&painter, band, ground.gamma_multiply(above), Color32::TRANSPARENT);
++                // Solid over the stretch under the status bar, then soft: one mesh, no seams.
++                let solid = r.top() + top_ext;
++                super::shell::vgradient_stops(&painter, r.left(), r.right(), &[(r.top(), ground.gamma_multiply(above)), (solid, ground.gamma_multiply(above)), (solid + 28.0, Color32::TRANSPARENT)]);
+             }
+         }
+     }
+-    selection_bar(app, ui.ctx(), &page, out.inner_rect);
++    selection_bar(app, ui.ctx(), &page, safe);
+     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
+     if page == Page::Home {
+         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
+@@ -851,17 +923,24 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
  // ------------------------------------------------------------------ home
  
  fn home(app: &mut App, ui: &mut Ui, now: f64) {
@@ -3232,7 +3336,7 @@ index 0f48cdb..d681a07 100644
      // Apple's Home has no banner: its lead shelf is a run of portrait tiles, and every
      // shelf after it takes the shape its own cards ask for.
      let rows = Rows::new(app, now);
-@@ -1636,7 +1685,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1636,7 +1715,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      if app.opened(id).is_none() {
          // The wash of the page just left stays up while this one loads.
          page_wash(app, ui, id);
@@ -3241,7 +3345,7 @@ index 0f48cdb..d681a07 100644
          return;
      }
      let rows = Rows::new(app, now);
-@@ -1673,13 +1722,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1673,13 +1752,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut start_select = false;
      let mut stop_select = false;
      ui.add_space(18.0);
@@ -3258,7 +3362,7 @@ index 0f48cdb..d681a07 100644
          } else {
              // The last page's cover stays up until this one's has arrived, then dissolves into
              // it: a bare placeholder for a frame or two read as a flash between playlists.
-@@ -1688,11 +1737,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1688,11 +1767,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
          if let Some(s) = &sprite {
              widgets::paint_motion(ui, img, theme::card_radius() + 2.0, s);
          }
@@ -3273,7 +3377,7 @@ index 0f48cdb..d681a07 100644
              // A logo the listener dropped on this release takes the name's place.
              let logo = crate::album_logo::has_logo(app.backend.data_dir(), id);
              if logo {
-@@ -1700,7 +1750,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1700,7 +1780,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                  let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
                  ui.add(egui::Image::new(&uri).max_height(64.0).max_width(ui.available_width().min(380.0)).fit_to_original_size(1.0));
              } else {
@@ -3282,7 +3386,7 @@ index 0f48cdb..d681a07 100644
              }
              ui.add_space(4.0);
              if id != super::LIKED_MUSIC {
-@@ -1798,7 +1848,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1798,7 +1878,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                          let data_dir = app.backend.data_dir().to_owned();
                          let target_id = id.to_owned();
                          std::thread::spawn(move || {
@@ -3291,7 +3395,7 @@ index 0f48cdb..d681a07 100644
                                  .set_title("Select PNG Title Logo")
                                  .add_filter("PNG Image", &["png"])
                                  .pick_file()
-@@ -1894,7 +1944,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
+@@ -1894,7 +1974,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
  /// has it.
  fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let Some(c) = app.apple_collections.get(url).cloned() else {
@@ -3300,7 +3404,7 @@ index 0f48cdb..d681a07 100644
          return;
      };
      let is_album = c.kind == crate::model::AppleKind::Album;
-@@ -1906,19 +1956,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
+@@ -1906,19 +1986,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let sprite: Option<widgets::MotionSprite> = None;
      let target = Target::Apple { kind: c.kind, id: String::new(), url: url.to_owned(), title: c.title.clone(), artist: c.author.clone() };
      ui.add_space(18.0);
@@ -3326,7 +3430,7 @@ index 0f48cdb..d681a07 100644
              if !c.author.is_empty() {
                  ui.add_space(6.0);
                  ui.label(RichText::new(&c.author).font(theme::regular(17.0)).color(theme::text_dim()));
-@@ -2472,16 +2523,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
+@@ -2472,16 +2553,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
          ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
          return;
      }
@@ -3355,7 +3459,7 @@ index 0f48cdb..d681a07 100644
      }
  }
  
-@@ -2874,16 +2933,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2874,16 +2963,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -3378,7 +3482,7 @@ index 0f48cdb..d681a07 100644
              ui.add_space(4.0);
              ui.label(RichText::new("Saved in app").font(theme::regular(21.0)).color(theme::text()));
              let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
-@@ -3131,11 +3191,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3131,11 +3221,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              ui.add_space(14.0);
              // The few numbers.
              let gap = 10.0;
@@ -3398,7 +3502,7 @@ index 0f48cdb..d681a07 100644
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  let font = if i < 3 { theme::bold(24.0) } else { theme::bold(16.0) };
                  widgets::text_at(ui, pos2(r.left() + 14.0, r.top() + if i < 3 { 12.0 } else { 17.0 }), value, font, theme::text(), tw - 28.0);
-@@ -4832,26 +4897,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -4832,26 +4927,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -3461,7 +3565,7 @@ index 0f48cdb..d681a07 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -4861,9 +4956,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -4861,9 +4986,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -3503,16 +3607,42 @@ index 74a85d6..13eac57 100644
  use crate::audio::{AudioCmd, AudioEvent};
  use crate::backend::{Req, Resp};
 diff --git a/src/ui/shell.rs b/src/ui/shell.rs
-index 4bcd6a7..d25c3c4 100644
+index 4bcd6a7..db09a25 100644
 --- a/src/ui/shell.rs
 +++ b/src/ui/shell.rs
-@@ -81,9 +81,12 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Opti
+@@ -15,6 +15,25 @@ pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
+     gradient(painter, rect, [top, top, bottom, bottom]);
+ }
+ 
++/// A vertical gradient through any number of stops (y, colour), drawn as ONE mesh: a long fade
++/// built from stacked bands shows a hairline at every seam, a single mesh does not.
++pub fn vgradient_stops(painter: &egui::Painter, left: f32, right: f32, stops: &[(f32, Color32)]) {
++    if stops.len() < 2 {
++        return;
++    }
++    let mut mesh = egui::Mesh::default();
++    for (i, &(y, c)) in stops.iter().enumerate() {
++        mesh.colored_vertex(egui::pos2(left, y), c);
++        mesh.colored_vertex(egui::pos2(right, y), c);
++        if i > 0 {
++            let k = (i * 2) as u32;
++            mesh.add_triangle(k - 2, k - 1, k);
++            mesh.add_triangle(k - 1, k + 1, k);
++        }
++    }
++    painter.add(egui::Shape::mesh(mesh));
++}
++
+ /// Horizontal gradient (left colour → right colour) over `rect`.
+ pub fn hgradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
+     gradient(painter, rect, [left, right, left, right]);
+@@ -81,9 +100,12 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64, only: Opti
      if moving {
          app.bg_time += dt * b.speed as f64;
      }
 +    // The layer's own painter, not the root ui's: its clip is the whole window, so the
 +    // background can run behind the status and navigation bars (`screen` is bled over them).
-+    let layer = ui.ctx().layer_painter(ui.layer_id());
++    let layer = crate::layout::window_painter(ui.ctx(), ui.layer_id());
      let painter = match only {
 -        Some(r) => ui.painter().with_clip_rect(r),
 -        None => ui.painter().clone(),
@@ -3521,7 +3651,7 @@ index 4bcd6a7..d25c3c4 100644
      };
      painter.rect_filled(screen, 0.0, base_color(app));
      if !app.page_blobs || (app.page == Page::Home && !app.home_tint) {
-@@ -141,21 +144,8 @@ fn history_button(ui: &mut Ui, at: Pos2, glyph: char, name: &str) -> bool {
+@@ -141,21 +163,8 @@ fn history_button(ui: &mut Ui, at: Pos2, glyph: char, name: &str) -> bool {
  // ------------------------------------------------------------------ top bar
  
  pub fn top_bar(app: &mut App, ui: &mut Ui) {
@@ -3545,7 +3675,16 @@ index 4bcd6a7..d25c3c4 100644
      // The rest of this corner carries nothing but the loading spinner.
      if !app.loading {
          return;
-@@ -767,6 +757,10 @@ pub fn frost_menus(_app: &App, _ctx: &egui::Context) {
+@@ -693,7 +702,7 @@ pub fn cover_wash(app: &App, ui: &mut Ui, rect: Rect, want: &str) {
+     // Past the page's own clip: the wash reaches the window's left and top edges.
+     // A painter of the layer itself, not of the page's ui: a ui's painter is clipped to the
+     // page's margins, which is where the wash has to reach.
+-    let mut painter = ctx.layer_painter(ui.layer_id()).with_clip_rect(rect);
++    let mut painter = crate::layout::window_painter(&ctx, ui.layer_id()).with_clip_rect(rect);
+     // Down to the colour the page is really sitting on: ending on the theme's background
+     // instead left a line where the wash ran out, however faint the two colours differ.
+     let ground = page_ground(app);
+@@ -767,6 +776,10 @@ pub fn frost_menus(_app: &App, _ctx: &egui::Context) {
  /// BitChord desktop app. The transport hugs its left, the more menu / lyrics / queue its
  /// right, and the sleeve with its titles takes the middle.
  pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
@@ -3556,7 +3695,7 @@ index 4bcd6a7..d25c3c4 100644
      let full = ui.max_rect();
      if frosted {
          // The page scrolls on under this strip: fade it out rather than end it at the
-@@ -1130,6 +1124,97 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
+@@ -1130,6 +1143,97 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64, frosted: bool) {
      app.seek_pointer(&sresp, total, at);
  }
  
@@ -3654,7 +3793,7 @@ index 4bcd6a7..d25c3c4 100644
  /// The BitChord mark, white, fitted inside `r` (the sleeve slot when nothing plays).
  fn paint_mark(ui: &Ui, r: Rect) {
      mark(ui, r, Color32::from_white_alpha(170));
-@@ -1399,11 +1484,13 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -1399,11 +1503,13 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
      let age = (now - shown) as f32;
      let t = theme::ease_out(age / 0.25) * (1.0 - ((age - 4.1) / 0.4).clamp(0.0, 1.0));
      let screen = ctx.content_rect();
@@ -3670,7 +3809,7 @@ index 4bcd6a7..d25c3c4 100644
          .show(ctx, |ui| {
              ui.set_opacity(t);
              // A small dark pill like the player bar (same #131313 glass and hairline), with a
-@@ -1422,16 +1509,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -1422,16 +1528,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
              egui::Frame::new()
                  .fill(Color32::from_rgba_unmultiplied(0x13, 0x13, 0x13, 232))
                  .stroke(Stroke::new(1.0, Color32::from_white_alpha(16)))
