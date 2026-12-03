@@ -1871,7 +1871,7 @@ index d5adb12..959f2fb 100644
      let area = ui.max_rect();
 diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
 new file mode 100644
-index 0000000..1fc781d
+index 0000000..5b95278
 --- /dev/null
 +++ b/src/ui/nowplaying/phone.rs
 @@ -0,0 +1,331 @@
@@ -1884,7 +1884,7 @@ index 0000000..1fc781d
 +//! panel takes its place. Sideways: the artwork on the left, everything else in a column on
 +//! the right. The backdrop itself is drawn by `overlay`; this only lays out the content.
 +
-+use super::super::{fmt_time, fx};
++use super::super::{fmt_time, fx, shell};
 +use super::*;
 +
 +/// The side margin of the upright layout.
