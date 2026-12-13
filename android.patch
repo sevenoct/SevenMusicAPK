@@ -2045,7 +2045,7 @@ index 06f1549..785d4a2 100644
                  *slot.lock().unwrap() = Some(files);
                  ctx.request_repaint();
 diff --git a/src/ui/fx.rs b/src/ui/fx.rs
-index 5a32d48..4cb0718 100644
+index 5a32d48..65e3df1 100644
 --- a/src/ui/fx.rs
 +++ b/src/ui/fx.rs
 @@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
@@ -2141,17 +2141,17 @@ index 5a32d48..4cb0718 100644
  }
  
 +/// The opening of the app on a phone. The system's splash (the Seven mark, centred on
-+/// black) hands over to this: the mark holds until Home has its first feed (at least half a
-+/// second, three at most). Then, over 1.5 s: the mark shrinks and drifts up to the spot where
++/// black) hands over to this: the mark holds until Home has its first feed (at least a quarter
++/// of a second, one and a half at most). Then, over 0.8 s: the mark shrinks and drifts up to the spot where
 +/// Home draws its own mark, softening as it goes, while the page waits under the black (the
 +/// foot of it, the player and tab bar, dimly showing through); then the black lifts, the
 +/// shelves and bars first and the hero a beat after, and the mark settles into Home's own.
 +/// Runs once per launch.
 +pub fn launch_intro(ctx: &Context, ready: bool, now: f64) {
-+    const TAKES: f32 = 1.5;
++    const TAKES: f32 = 0.8;
 +    let id = Id::new("launch-intro");
 +    let (t0, go): (f64, Option<f64>) = ctx.data(|d| d.get_temp(id)).unwrap_or((now, None));
-+    let go = go.or_else(|| ((ready && now - t0 >= 0.55) || now - t0 >= 3.0).then_some(now));
++    let go = go.or_else(|| ((ready && now - t0 >= 0.25) || now - t0 >= 1.5).then_some(now));
 +    ctx.data_mut(|d| d.insert_temp(id, (t0, go)));
 +    let u = go.map_or(0.0, |g| ((now - g) as f32 / TAKES).clamp(0.0, 1.0));
 +    if u >= 1.0 {
@@ -2172,8 +2172,8 @@ index 5a32d48..4cb0718 100644
 +        let p = crate::layout::window_painter(ctx, ui.layer_id());
 +        // The foot goes dim first (the page "waiting" under the mark) and lifts first; the
 +        // top stays shut until the mark has arrived, then lifts last.
-+        let bottom = (1.0 - 0.2 * ss(0.0, 0.35, u)) * (1.0 - ss(0.45, 0.85, u));
-+        let top = 1.0 - ss(0.6, 1.0, u);
++        let bottom = (1.0 - 0.2 * ss(0.0, 0.35, u)) * (1.0 - ss(0.35, 0.7, u));
++        let top = 1.0 - ss(0.45, 0.85, u);
 +        let black = |a: f32| Color32::from_black_alpha((255.0 * a).round() as u8);
 +        shell::vgradient(&p, full, black(top), black(bottom));
 +        // The mark: from the middle of the screen to Home's own, smaller as it goes, soft
@@ -4462,7 +4462,7 @@ index f6d8360..1314879 100644
      // Frames only while it fades in or out; in between it just waits.
      if (0.25..4.1).contains(&age) {
 diff --git a/src/ui/tabbar.rs b/src/ui/tabbar.rs
-index 19c4eca..eceb17d 100644
+index 19c4eca..84da3da 100644
 --- a/src/ui/tabbar.rs
 +++ b/src/ui/tabbar.rs
 @@ -25,8 +25,8 @@ use crate::theme;
@@ -4528,7 +4528,39 @@ index 19c4eca..eceb17d 100644
  struct Tab {
      name: &'static str,
      off: &'static [u8],
-@@ -119,7 +164,245 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
+@@ -85,13 +130,29 @@ pub fn pin_key(t: &crate::model::Target) -> Option<String> {
+     }
+ }
+ 
++/// The tab to show as lit. The page only changes a frame or more after a tap, and until it
++/// has, the tapped tab stands in: else the pill starts back to the old tab and then turns round.
++fn going(ctx: &egui::Context, id: &str, tapped: Option<usize>, pressed: bool, lit: Option<usize>) -> Option<usize> {
++    let id = egui::Id::new(id);
++    let now = ctx.input(|i| i.time);
++    let kept = ctx.data(|d| d.get_temp::<Option<(usize, f64)>>(id)).flatten();
++    let kept = if pressed { None } else { tapped.map(|t| (t, now)).or(kept) };
++    // Given up after half a second, should the page never get there.
++    let kept = kept.filter(|&(t, since)| lit != Some(t) && now - since < 0.5);
++    ctx.data_mut(|d| d.insert_temp(id, kept));
++    if kept.is_some() {
++        ctx.request_repaint();
++    }
++    kept.map(|(t, _)| t).or(lit)
++}
++
+ /// Opens a tab the way the sidebar's rows do.
+ fn open(app: &mut App, i: usize) {
+     let page = match i {
+         0 => Page::Home,
+         1 => {
+-            // Search lands with the caret in the box; already there, it brings the box back.
+-            app.search_refocus = true;
++            // The box is not focused from here: on a phone that raises the keyboard over the
++            // page before the listener has asked for it. A tap on the box does.
+             if matches!(app.page, Page::Search(_)) {
+                 return;
+             }
+@@ -119,7 +180,247 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
          .show(ctx, |ui| bar(app, ui, room));
      cards(app, ctx, pos2(at.x, bottom));
      logo(app, ctx, screen);
@@ -4577,7 +4609,8 @@ index 19c4eca..eceb17d 100644
 +    // tab nearest to it is the lit one. Let go, it settles there and that tab opens.
 +    let finger = if pressed { pointer.map(|p| ((p.x - rect.left() - pad) / slot - 0.5).clamp(0.0, 3.0)) } else { None };
 +    let held = finger.map(|f| f.round() as usize);
-+    let lit = lit_tab(&app.page);
++    let tapped = if resp.clicked() || resp.drag_stopped() { resp.interact_pointer_pos().or(pointer).map(|p| tab_at(p.x)) } else { None };
++    let lit = going(&ctx, "tab-bottom-going", tapped, pressed, lit_tab(&app.page));
 +
 +    // Where the pill is headed. With no lit tab it stays where it was, and fades.
 +    let rest_id = egui::Id::new("tab-bottom-rest");
@@ -4587,9 +4620,10 @@ index 19c4eca..eceb17d 100644
 +
 +    // Its front edge springs to the new tab faster than the back one, as on the rail.
 +    let dir_id = egui::Id::new("tab-bottom-dir");
-+    let (prev, right): (f32, bool) = ctx.data(|d| d.get_temp(dir_id)).unwrap_or((target, true));
-+    let right = if (target - prev).abs() > 0.01 { target > prev } else { right };
-+    ctx.data_mut(|d| d.insert_temp(dir_id, (target, right)));
++    let (mark, right): (f32, bool) = ctx.data(|d| d.get_temp(dir_id)).unwrap_or((target, true));
++    // Turned only by a real move: a finger's tremble would flip the stretch back and forth.
++    let (mark, right) = if (target - mark).abs() > 0.2 { (target, target > mark) } else { (mark, right) };
++    ctx.data_mut(|d| d.insert_temp(dir_id, (mark, right)));
 +    let (back_secs, front_secs) = if pressed { (0.09, 0.04) } else { (0.30, 0.14) };
 +    let (start_secs, end_secs) = if right { (back_secs, front_secs) } else { (front_secs, back_secs) };
 +    let start = theme::anim(&ctx, "tab-bottom-start", target, start_secs);
@@ -4775,7 +4809,7 @@ index 19c4eca..eceb17d 100644
  }
  
  /// The mark, flat at the window's bottom left beside the player; a tap opens Settings at its About Seven card.
-@@ -156,137 +439,6 @@ fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
+@@ -156,137 +457,6 @@ fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
      });
  }
  
@@ -4913,7 +4947,7 @@ index 19c4eca..eceb17d 100644
  /// What sat at the foot of the sidebar: the update card and the transfer's progress.
  fn cards(app: &mut App, ctx: &egui::Context, bar_at: egui::Pos2) {
      let ready = app.updater.as_ref().and_then(|u| match u.state() {
-@@ -492,6 +644,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
+@@ -492,6 +662,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
      (Rect::from_min_size(pos2(cell.left(), top + rel), cell.size()), lift)
  }
  
@@ -4932,18 +4966,20 @@ index 19c4eca..eceb17d 100644
  /// A soft shadow under a row that is picked up.
  fn lift_shadow(ui: &Ui, cover: Rect, radius: f32, lift: f32) {
      if lift > 0.0 {
-@@ -529,23 +693,25 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -529,23 +711,27 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let tab_at = |y: f32| ((y - oy - PAD) / SLOT).floor().clamp(0.0, 3.0) as usize;
      let pointer = ui.input(|i| i.pointer.latest_pos());
      let pressed = resp.is_pointer_button_down_on();
 -    // The tab under a finger that is down on the rail: it is lit and carries the pill
 -    // while the finger is down, wherever the page says it is.
 -    let held = if pressed { pointer.map(|p| tab_at(p.y)) } else { None };
+-    let lit = lit_tab(&app.page);
 +    // While a finger is down the pill sits under it, wherever between the tabs that is, and
 +    // goes where the finger goes; the tab nearest to it is lit. Let go, it settles on that tab.
 +    let finger = if pressed { pointer.map(|p| ((p.y - oy - PAD) / SLOT - 0.5).clamp(0.0, 3.0)) } else { None };
 +    let held = finger.map(|f| f.round() as usize);
-     let lit = lit_tab(&app.page);
++    let tapped = if resp.clicked() || resp.drag_stopped() { resp.interact_pointer_pos().or(pointer).map(|p| tab_at(p.y)) } else { None };
++    let lit = going(&ctx, "tab-bar-going", tapped, pressed, lit_tab(&app.page));
  
      // Where the pill is headed. With no lit tab it stays where it was, and fades.
      let rest_id = egui::Id::new("tab-bar-rest");
@@ -4955,16 +4991,20 @@ index 19c4eca..eceb17d 100644
  
      // Its front edge springs to the new tab faster than the back one.
      let dir_id = egui::Id::new("tab-bar-dir");
-     let (prev, down): (f32, bool) = ctx.data(|d| d.get_temp(dir_id)).unwrap_or((target, true));
-     let down = if (target - prev).abs() > 0.01 { target > prev } else { down };
-     ctx.data_mut(|d| d.insert_temp(dir_id, (target, down)));
+-    let (prev, down): (f32, bool) = ctx.data(|d| d.get_temp(dir_id)).unwrap_or((target, true));
+-    let down = if (target - prev).abs() > 0.01 { target > prev } else { down };
+-    ctx.data_mut(|d| d.insert_temp(dir_id, (target, down)));
 -    let (back_secs, front_secs) = (0.30, 0.14);
++    let (mark, down): (f32, bool) = ctx.data(|d| d.get_temp(dir_id)).unwrap_or((target, true));
++    // Turned only by a real move: a finger's tremble would flip the stretch back and forth.
++    let (mark, down) = if (target - mark).abs() > 0.2 { (target, target > mark) } else { (mark, down) };
++    ctx.data_mut(|d| d.insert_temp(dir_id, (mark, down)));
 +    // Under a finger both edges keep close to it; the rest of the time the back one trails.
 +    let (back_secs, front_secs) = if pressed { (0.09, 0.04) } else { (0.30, 0.14) };
      let (start_secs, end_secs) = if down { (back_secs, front_secs) } else { (front_secs, back_secs) };
      let start = theme::anim(&ctx, "tab-bar-start", target, start_secs);
      let end = theme::anim(&ctx, "tab-bar-end", target, end_secs);
-@@ -596,8 +762,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -596,8 +782,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
          let _ = resp.clone().on_hover_text(crate::i18n::t(TABS[tab_at(p.y)].name));
      }
      // A tap opens the tab under it; a drag opens the one it is let go on.
@@ -4975,7 +5015,7 @@ index 19c4eca..eceb17d 100644
              let tab = tab_at(p.y);
              if tab == 3 {
                  // Settings always opens at its home, at its top, wherever it was left.
-@@ -624,6 +791,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -624,6 +811,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let mut play_song: Option<crate::model::Track> = None;
      let mut pin_open: Option<crate::model::Target> = None;
      let mut open_target: Option<Page> = None;
@@ -4984,7 +5024,7 @@ index 19c4eca..eceb17d 100644
      // A row picked up to be moved, and a move that was just let go.
      let carry_id = egui::Id::new("rail-carry");
      let mut carry: Option<Carry> = ctx.data(|d| d.get_temp::<Option<Carry>>(carry_id)).flatten();
-@@ -675,7 +844,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -675,7 +864,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  // pinned song, a playlist): any row can be carried past any other.
                  let top = ui.cursor().top();
                  for (i, row) in items.iter().enumerate() {
@@ -4995,7 +5035,7 @@ index 19c4eca..eceb17d 100644
                      if !ui.is_rect_visible(cell) {
                          continue;
                      }
-@@ -726,6 +897,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -726,6 +917,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                              }
                              ui.close();
                          }
@@ -5010,7 +5050,7 @@ index 19c4eca..eceb17d 100644
                      });
                      if resp.clicked() {
                          match &row.kind {
-@@ -737,6 +916,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -737,6 +936,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  }
              });
      });
