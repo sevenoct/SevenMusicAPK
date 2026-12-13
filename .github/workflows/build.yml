@@ -165,6 +165,25 @@ jobs:
               '  <background android:drawable="@mipmap/ic_launcher_background"/>\n'
               '  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n'
               '</adaptive-icon>\n')
+          # A black window, and a black splash on Android 12+, so the app opens on the same
+          # black the launch intro starts from.
+          os.makedirs("src/res/values", exist_ok=True)
+          os.makedirs("src/res/values-v31", exist_ok=True)
+          open("src/res/values/styles.xml", "w").write(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n'
+              '  <style name="SevenTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">\n'
+              '    <item name="android:windowBackground">@android:color/black</item>\n'
+              '  </style>\n'
+              '</resources>\n')
+          open("src/res/values-v31/styles.xml", "w").write(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<resources>\n'
+              '  <style name="SevenTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">\n'
+              '    <item name="android:windowBackground">@android:color/black</item>\n'
+              '    <item name="android:windowSplashScreenBackground">@android:color/black</item>\n'
+              '  </style>\n'
+              '</resources>\n')
           PY
           find src/res -type f | sort
 
