@@ -33,7 +33,10 @@
         android:ellipsize="end"
         android:fontFamily="sans-serif-medium"
         android:maxLines="1"
-        android:textColor="#F2F0F5"
+        android:textColor="#FFFFFF"
+        android:shadowColor="#99000000"
+        android:shadowRadius="4"
+        android:shadowDy="1"
         android:textSize="14sp" />
     <TextView
         android:id="@+id/artist"
@@ -41,7 +44,10 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#B2ACBA"
+        android:textColor="#CCFFFFFF"
+        android:shadowColor="#99000000"
+        android:shadowRadius="4"
+        android:shadowDy="1"
         android:textSize="12sp" />
     <LinearLayout
         android:layout_width="match_parent"
