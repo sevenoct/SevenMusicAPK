@@ -45,21 +45,21 @@
             android:textSize="13sp" />
     </LinearLayout>
     <ImageView
-        android:id="@+id/star"
+        android:id="@+id/play"
         android:layout_width="38dp"
         android:layout_height="38dp"
         android:layout_marginStart="8dp"
         android:background="@drawable/widget_btn_disc"
-        android:contentDescription="Favourite"
+        android:contentDescription="Play or pause"
         android:padding="9dp"
-        android:src="@drawable/ic_w_star" />
+        android:src="@drawable/ic_w_play" />
     <ImageView
-        android:id="@+id/play"
+        android:id="@+id/next"
         android:layout_width="42dp"
         android:layout_height="38dp"
         android:layout_marginStart="8dp"
         android:background="@drawable/widget_btn_pill"
-        android:contentDescription="Play or pause"
+        android:contentDescription="Next"
         android:padding="9dp"
-        android:src="@drawable/ic_w_play" />
+        android:src="@drawable/ic_w_next" />
 </LinearLayout>
