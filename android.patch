@@ -1260,10 +1260,10 @@ index 0000000..8a4ead2
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
-index 0000000..bf856ae
+index 0000000..c9d5bc8
 --- /dev/null
 +++ b/src/android/media.rs
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,269 @@
 +//! Android media session: makes Seven a music app to the system, so playing in the
 +//! background shows the media card (notification shade, lock screen, the phone's dynamic
 +//! bar) with the title, artist, cover and the play / pause / previous / next buttons.
@@ -1290,6 +1290,8 @@ index 0000000..bf856ae
 +    Toggle,
 +    Next,
 +    Previous,
++    /// The star on the home screen widget: favourite or unfavourite the playing song.
++    Like,
 +}
 +
 +/// The Java `MediaBridge` object, once it has been made on the Java main thread.
@@ -1392,6 +1394,7 @@ index 0000000..bf856ae
 +            3 => MediaControlEvent::Next,
 +            4 => MediaControlEvent::Previous,
 +            5 => MediaControlEvent::Stop,
++            6 => MediaControlEvent::Like,
 +            _ => continue,
 +        };
 +        // With no window being drawn (the app is in the background, the screen is off) the
@@ -1450,6 +1453,8 @@ index 0000000..bf856ae
 +    pos: f32,
 +    /// The position and time of the last state sent: Android moves the bar on by itself.
 +    sent: Option<(f32, Instant)>,
++    /// Favourite state and accent colour last sent to the home screen widget.
++    liked: Option<(bool, u32)>,
 +}
 +
 +impl Media {
@@ -1467,7 +1472,7 @@ index 0000000..bf856ae
 +        if !POLLING.swap(true, Relaxed) {
 +            let _ = std::thread::Builder::new().name("media-buttons".into()).spawn(move || poll_loop(tx, wake));
 +        }
-+        Some(Self { playing: None, pos: 0.0, sent: None })
++        Some(Self { playing: None, pos: 0.0, sent: None, liked: None })
 +    }
 +
 +    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
@@ -1484,6 +1489,21 @@ index 0000000..bf856ae
 +            )?;
 +            Ok(())
 +        });
++    }
++
++    /// Called every frame: whether the playing song is a favourite and the app's accent
++    /// colour (0xRRGGBB). The home screen widget hears about it only when either changes.
++    pub fn set_liked(&mut self, liked: bool, accent: u32) {
++        if self.liked == Some((liked, accent)) {
++            return;
++        }
++        let sent = bridge(|env, b| {
++            env.call_method(b, "liked", "(ZI)V", &[JValue::Bool(liked as u8), JValue::Int(accent as i32)])?;
++            Ok(())
++        });
++        if sent.is_some() {
++            self.liked = Some((liked, accent));
++        }
 +    }
 +
 +    fn push(&mut self) {
@@ -2472,7 +2492,7 @@ index 480a592..ca898a1 100644
                  None => Ok(None),
                  Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index ae91562..7ab0058 100644
+index ae91562..d7140a4 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -49,7 +49,7 @@ use std::time::Duration;
@@ -2533,15 +2553,22 @@ index ae91562..7ab0058 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,6 +2404,7 @@ impl App {
+@@ -2387,8 +2403,14 @@ impl App {
+         self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
++        let (liked, accent) = {
++            let c = self.accent_color();
++            (self.playing_track().is_some_and(|t| self.liked.contains(&t.id)), (c.r() as u32) << 16 | (c.g() as u32) << 8 | c.b() as u32)
++        };
          if let Some(m) = &mut self.media {
 +            m.set_position(self.audio.status.position().as_secs_f32());
              m.set_playing(playing);
++            m.set_liked(liked, accent);
          }
          self.request_lyric_extras();
-@@ -2560,6 +2577,8 @@ impl eframe::App for App {
+         self.island_tick(ctx);
+@@ -2560,6 +2582,8 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -2550,7 +2577,7 @@ index ae91562..7ab0058 100644
          self.shortcuts(&ctx);
          let now = ctx.input(|i| i.time);
          let screen = ctx.content_rect();
-@@ -2600,6 +2619,9 @@ impl eframe::App for App {
+@@ -2600,6 +2624,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -2560,7 +2587,7 @@ index ae91562..7ab0058 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2613,7 +2635,9 @@ impl eframe::App for App {
+@@ -2613,7 +2640,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -2571,7 +2598,7 @@ index ae91562..7ab0058 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // The mini player, or nothing but the background while the window changes size.
          let layout = self.mini.layout(&ctx);
-@@ -2621,7 +2645,7 @@ impl eframe::App for App {
+@@ -2621,7 +2650,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -2580,7 +2607,7 @@ index ae91562..7ab0058 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2632,7 +2656,7 @@ impl eframe::App for App {
+@@ -2632,7 +2661,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -2589,7 +2616,7 @@ index ae91562..7ab0058 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2651,6 +2675,13 @@ impl eframe::App for App {
+@@ -2651,6 +2680,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -2603,7 +2630,7 @@ index ae91562..7ab0058 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2675,13 +2706,15 @@ impl eframe::App for App {
+@@ -2675,13 +2711,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -2623,7 +2650,7 @@ index ae91562..7ab0058 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2692,6 +2725,7 @@ impl eframe::App for App {
+@@ -2692,6 +2730,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -2631,7 +2658,7 @@ index ae91562..7ab0058 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2706,7 +2740,11 @@ impl eframe::App for App {
+@@ -2706,7 +2745,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -2644,7 +2671,7 @@ index ae91562..7ab0058 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2759,6 +2797,20 @@ impl eframe::App for App {
+@@ -2759,6 +2802,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -4156,7 +4183,7 @@ index dd5e346..57e8488 100644
              && let Err(e) = img.save(path)
          {
 diff --git a/src/ui/responses.rs b/src/ui/responses.rs
-index 74a85d6..13eac57 100644
+index 74a85d6..d509484 100644
 --- a/src/ui/responses.rs
 +++ b/src/ui/responses.rs
 @@ -4,7 +4,7 @@ use std::collections::HashSet;
@@ -4168,6 +4195,19 @@ index 74a85d6..13eac57 100644
  
  use crate::audio::{AudioCmd, AudioEvent};
  use crate::backend::{Req, Resp};
+@@ -98,6 +98,12 @@ impl App {
+                 MediaControlEvent::Toggle => self.toggle(),
+                 MediaControlEvent::Next => self.next(),
+                 MediaControlEvent::Previous => self.prev(),
++                MediaControlEvent::Like => {
++                    if let Some(t) = self.playing_track().cloned() {
++                        let liked = self.liked.contains(&t.id);
++                        self.actions.push(Action::Like(t, !liked));
++                    }
++                }
+                 _ => {}
+             }
+         }
 diff --git a/src/ui/shell.rs b/src/ui/shell.rs
 index f6d8360..1314879 100644
 --- a/src/ui/shell.rs

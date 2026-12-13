@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 13 Des 2026 (sesi A29)
+Terakhir diperbarui: 13 Des 2026 (sesi A34)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -304,3 +304,79 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - [x] Tombol liquid glass di player HP (`nowplaying/phone.rs`): tombol bintang dan tab lirik/antrean aktif memakai `widgets::glass_shape` (aktif saat Specular 26/27).
 - Updater dalam aplikasi untuk Android sengaja DIMATIKAN TOTAL (keputusan user, 13 Des): `updatable()` tetap false di Android, jadi kartu/menu update tidak muncul dan tidak ada pengecekan ke GitHub. Semua kode updater yang sempat dibuat di sesi ini (update.rs, media.rs installApk, izin REQUEST_INSTALL_PACKAGES, keystore/rilis di build.yml) DIBUANG; `MediaBridge.java` dan `build.yml` kembali seperti semula. Update APK dilakukan manual dari artifact/release.
 - [ ] Belum diuji di HP: gradient status bar dan tombol glass di player.
+
+### Sesi A30 (13 Des 2026): onboarding, update dihapus total, tab bar seperti sidebar
+- [x] Onboarding: dim (scrim) kini digambar dengan `layout::window_painter` + `bleed`, jadi menutup status bar juga. Sebelumnya dim berhenti di bawah status bar sehingga bagian atas halaman tampak lebih terang dengan tepi keras (laporan "fade atas kepotong saat onboarding"). Di luar onboarding tidak berubah.
+- [x] Update dihapus total di Android (tampilan): catatan versi di kiri bawah sidebar (`update_note`, `check_pressed`) dihapus dari tabbar.rs; grup "Updates" dihapus dari Settings (daftar grup, mode pencarian, ikon, fungsi `settings_updates`); kartu "Updated to" tidak pernah muncul (`whats_new: None` di mod.rs). `updatable()` tetap false, jadi tidak ada pengecekan GitHub. Sisa kode update.rs/notes.rs tidak terpanggil (mati). Kartu "Restart to update" di `cards()` ikut mati karena `app.updater` selalu None.
+- [x] Tab bar bawah (portrait) = sidebar yang direbahkan: pil kaca liquid yang sama (`glass_plate`, membengkak saat ditahan, tepi terang seperti lensa, tepi depan lebih cepat dari belakang), tab ke-4 memakai ikon Pengaturan (bukan logo Seven). Fungsi `tabbar::bottom_bar` ditulis ulang mengikuti `tabbar::bar`.
+- [x] Pil bisa ditahan dan digeser bebas (bukan loncat per tab): selama jari menekan bar, pil mengikuti posisi jari secara kontinu (sumbu X di tab bar bawah, sumbu Y di sidebar landscape), tab terdekat menyala; saat dilepas pil mengendap di tab itu dan tab dibuka. Berlaku di `bar` (sidebar) dan `bottom_bar`.
+- Catatan: belum dikompil/diuji di HP. Yang perlu dilihat: dim onboarding sampai ke tepi atas, tab bar bawah (ikon gear, pil mengikuti jari), tidak ada tulisan versi di sidebar landscape, Settings tanpa grup Updates.
+
+### Sesi A31 (13 Des 2026): pin di tab bar portrait, Play carousel dan Jump back in
+- [x] Pin/playlist di tab bar portrait: `tabbar::bottom_bar` kini dua baris dalam satu pil kaca bila sidebar akan punya isi (`rail_len(app) > 0`): baris atas = `pins_strip` (Favourite Songs, lalu sampul tiap pin, lagu yang di-pin, playlist; digeser ke samping), garis tipis, lalu baris tab. Ketuk membuka (lagu diputar), tahan membuka menu "Unpin / Hide from sidebar" seperti sidebar. Urutan mengikuti `rail_order` sidebar. Menyeret untuk MENGATUR ULANG urutan belum ada di portrait (geser = scroll); urutan tetap bisa diubah di landscape.
+- Tinggi tumpukan bawah kini dinamis: `tabbar::deck_h(app)` (TAB_H + STRIP_H 58 bila ada pin) dan `tabbar::stack(app)`; dipakai `App::bar_height`, posisi player pill (`shell::compact_player`) dan toast. `COMPACT_STACK` tetap konstanta dasar. Pin yang baru dibuat langsung menaikkan bar (tanpa animasi tinggi).
+- [x] Tombol Play/Pause carousel Home portrait (`hero::compact`) memakai `widgets::pressed/pull/glass_plate` seperti `hero::show` (membengkak, miring ke jari, rim Specular 26/27).
+- [x] Jump back in kini ada di Home portrait (`pages.rs`, setelah carousel) dan memakai kartu kaca specular yang sama; di portrait maksimal 4 baris (1 kolom) dibanding 2 baris di layar lebar.
+- Belum dikompil/diuji di HP: cek tinggi bar saat pin ada/tidak, menu tahan pada sampul, dan tombol Play carousel.
+
+### Sesi A32 (13 Des 2026): judul playlist yang menempel
+- [x] `fx::pinned_head` (album, playlist, playlist lokal): judul yang tetap di atas saat scroll tidak lagi teks bertulis bayangan (`text_shadow`, `top_fade` dibuang di cabang ini); kini pil setinggi 38 pt dengan teks semibold 15, dibuat dari `shell::chrome_glass` (kaca hitam tembus yang sama dengan player bar dan tab bar, rim mengikuti Specular), muncul dengan fade dan naik sedikit (mengikuti `k` scroll). Lebar mengikuti judul, dipotong dengan elipsis agar tidak menabrak avatar. Home tidak diubah.
+- Pil ini hanya label (tidak bisa diketuk, tanpa panah kembali); pil grup Settings punya panah karena itu tombol kembali.
+- Belum dikompil/diuji di HP.
+
+### Sesi A33 (13 Des 2026): daftar pin/playlist di sidebar landscape bisa di-scroll
+- Penyebab: baris sidebar memakai `Sense::click_and_drag()` (untuk mengangkat dan memindah baris), jadi geseran jari jatuh ke baris, bukan ke `ScrollArea` daftar, dan daftar tidak pernah bergulir di layar sentuh.
+- [x] `tabbar::bar`: baris kini `Sense::click()`; geseran jari menggulung daftar. Pengganti seret-untuk-urut: menu tahan pada baris punya "Move up" / "Move down" (di tab bar portrait: "Move left" / "Move right"), lewat `apply_move` yang menyimpan `rail_order` sama seperti seret di desktop. `carry_row` dibiarkan (tidak terpanggil lagi pada sentuh).
+- Belum dikompil/diuji di HP.
+
+### Sesi A30 (13 Des 2026): garis tipis diagonal di tombol bulat liquid glass
+- Laporan user (+rekaman layar Home playlist portrait): tombol bulat liquid glass (shuffle, search, titik tiga) punya garis tipis diagonal di dalam lingkaran (kanan: dari atas-tengah ke kanan-tengah, lalu ke bawah-tengah). Pill panjang (Pause, player, tab bar) tidak kena. Bentuk liquid glass boleh berubah.
+- Penyebab (dugaan kuat, dari pola: hanya tombol bulat): `widgets::glass_plate` melukis tombol bulat lewat `rect_filled(rect, radius = tinggi/2)`; pada lingkaran sempurna keempat busur sudut bertemu tanpa sisi lurus (panjang 0), jadi titik jalur ganda; di atas isi tembus pandang tessellator egui meninggalkan garis lurus antar titik busur. `specular_rim` juga membuat titik ganda yang sama di cincin rim.
+- [x] `widgets.rs`: fungsi baru `disc_of` + `round_fill`: bila rect adalah lingkaran penuh (radius >= setengah sisi pendek, selisih lebar/tinggi < 1) isi digambar `circle_filled`, bukan `rect_filled`; garis tepi gaya Default memakai `circle_stroke`. Dipakai `glass_plate` dan jalur non-specular `glass_shape`. Pill/persegi tidak berubah.
+- [x] `shell.rs::specular_rim`: titik ganda di cincin dibuang (`dedup_by`, plus titik penutup), dan keluar bila cincin < 3 titik.
+- Tidak diubah: tampilan, ukuran, animasi, warna liquid glass.
+- Belum dikompil dan belum diuji di HP (sandbox tanpa cargo/GPU). `android.patch` dibuat ulang lewat `git diff`, diuji `git apply` di atas base-src + seven.patch. Risiko build rendah (`Vec2::length_sq`, `Vec::dedup_by`, `Painter::circle_filled/circle_stroke`).
+- Bila garis masih ada setelah ini: berarti penyebabnya isi tembus pandang itu sendiri (sambungan segitiga di GPU). Langkah berikutnya: isi bulat digambar mesh sendiri berupa cincin (bukan kipas), atau isi dibuat hampir tak tembus pandang. Kirim rekaman lagi.
+- [ ] User: ganti `android.patch` + `progress-android.md` (build.yml dan MediaBridge.java tidak berubah), push, pasang, cek tombol bulat di playlist/album/artist (shuffle, search, titik tiga) dan tombol bintang di player.
+
+### Sesi A30b (13 Des 2026): tab bar portrait tanpa baris pin
+- Laporan user (+screenshot Home portrait): di tab bar portrait muncul baris playlist/pin (bintang + sampul) di atas tab. Mau: pin/playlist hanya di sidebar landscape; portrait hanya tab.
+- [x] `tabbar.rs::deck_h` kini selalu `TAB_H`, jadi `bottom_bar` tidak menggambar `pins_strip` (cabang `full.height() > TAB_H + 1.0` tidak pernah jalan) dan tinggi tumpukan bawah (`stack`) mengecil. `rail_len` dan `STRIP_H` diberi `#[allow(dead_code)]`. Landscape tidak disentuh.
+- Belum dikompil/diuji di HP.
+
+### Sesi A30c (13 Des 2026): "Jump back in" minimalis di portrait
+- Laporan user (+screenshot Home): daftar "Jump back in" terlalu panjang/penuh.
+- [x] `hero.rs::jump_back_in`, HANYA saat `layout::portrait()` (desktop/landscape tidak berubah): maks 3 baris (dulu 4), tinggi baris 50 (dulu 64), jarak 6 (dulu 12), sampul 36, judul 13,5/artis 11,5, header 18 (dulu 22), kartu hanya wash tipis tanpa rim/outline (`glass(0.045)`), titik "sedang diputar" dan menu titik tiga tetap. `pages.rs`: jarak di sekitar bagian ini dirapatkan (14 atas, 8 bawah).
+- Belum dikompil/diuji di HP. Bila masih terasa penuh: kurangi ke 2 baris (angka `3` di `hero.rs`).
+
+### Sesi A30d (13 Des 2026): pill judul playlist/album punya tombol Back
+- Laporan user: judul yang menempel di playlist dan album harus punya Back juga, seperti pill di dalam tiap grup Settings.
+- [x] `fx.rs::pinned_head` (cabang Album/Playlist/LocalPlaylist): pill kaca judul kini diawali ikon `CHEVRON_LEFT` (seperti pill grup Settings), lebih lebar 20 pt; tap pill (saat sudah terlihat, k > 0,5) memanggil `app.nav_back()`. Tanda tangan `pinned_head` berubah ke `&mut App` (pemanggil di `pages.rs` sudah `&mut`). Berlaku di semua layout yang menampilkan pill ini.
+- Belum dikompil/diuji di HP. Risiko build: `nav_back` privat di `ui/mod.rs` (dipakai dari submodul `fx`, seharusnya boleh).
+
+### Sesi A30e (13 Des 2026): mini player bawah (portrait) jadi petak rounded
+- Laporan user: ide awal (kecilkan sampul) dibatalkan; bentuk mini player tidak lagi setengah bulat, tapi petak rounded mengikuti artwork.
+- Penyebab ketidakrapian lama: sampul persegi 44 pt di pill kapsul (radius 29) menyentuh rim.
+- [x] `shell.rs::compact_player`: radius pill `R = 18` (dulu `h/2` = 29), sampul `h - 14` = 44 pt dengan jarak 7 pt di kiri/atas/bawah, radius sampul `R - 7` = 11 (sejajar dengan sudut pill). Ukuran teks seperti semula. Garis progres di tepi bawah kini berinset `R`. Tinggi, tombol, dan posisi tidak berubah. Tab bar bawah tetap kapsul (tidak diminta).
+- Belum dikompil/diuji di HP. Bila mau lebih petak/bulat: ubah `R` (12..24); sampul ikut (R - 7).
+
+### Sesi A30f (13 Des 2026): animasi pembuka app (launch intro), dua putaran
+- Laporan user (+rekaman referensi): saat app dibuka mau logo di tengah yang mengecil + melembut lalu terbang ke logo pojok kiri atas, halaman muncul dari hitam (rak/bar bawah dulu, hero sesudahnya).
+- Putaran 2 (rekaman user setelah putaran 1): masih beda karena (1) logo terbang DI ATAS hero yang sudah terang (hitam terangkat dari atas dulu); (2) ada celah hitam tanpa logo antara splash sistem dan overlay; (3) splash sistem abu-abu (#222), overlay hitam; (4) halo putih tampak seperti bayangan; (5) terlalu cepat (0,9 dtk).
+- [x] `fx.rs::launch_intro(ctx, ready, now)`, dipanggil dari `ui/mod.rs` setelah `mode_fade`, HANYA Android, sekali per proses. Overlay `Area` order Tooltip. Tahan di tengah sampai `app.home` terisi (min 0,55 dtk, maks 3 dtk). Lalu 1,5 dtk (`TAKES`): u 0..0,5 logo terbang ke `home-mark-at` (disimpan `hero::compact`; cadangan 20,14) sambil mengecil dan melembut (8 salinan tersebar `soft` <= 7 pt = pengganti blur, tajam lagi saat tiba); hitam bawah redup ke 0,8 (bar/player sedikit tampak, seperti skeleton referensi), hitam atas tetap 1,0 sampai u=0,6. u 0,45..0,85 hitam bawah terangkat (rak, player, tab bar dulu), u 0,6..1,0 hitam atas terangkat (hero belakangan); logo overlay pudar u 0,8..0,95 menyatu dengan logo Home asli. Sentuhan diblokir u < 0,5.
+- [x] Celah hitam/abu-abu splash: `Cargo.toml` `[package.metadata.android.application] theme = "@style/SevenTheme"`; `build.yml` (langkah ikon) kini menulis `src/res/values/styles.xml` (SevenTheme, parent `Theme.DeviceDefault.NoActionBar`, `windowBackground` hitam) dan `src/res/values-v31/styles.xml` (+ `windowSplashScreenBackground` hitam). Jadi splash sistem hitam seperti overlay.
+- Belum bisa diperbaiki dari kode Rust: jeda saat app memuat (sebelum frame pertama) tetap ada; hanya warnanya kini hitam rata. Bila tetap terlihat, langkah berikut: ikon splash animasi (`windowSplashScreenAnimatedIcon`) dan `setKeepOnScreenCondition` (butuh Java/AndroidX).
+- Catatan: landscape tidak punya logo Home (rail kiri), logo terbang ke posisi cadangan. Blur asli tidak ada.
+- Belum dikompil/diuji di HP. Risiko build: `theme` di metadata cargo-apk, XML style (aapt2), `Area::interactable`, `Option<f64>` di `data.get_temp`.
+- [ ] User: ganti `android.patch`, `build.yml`, `progress-android.md`.
+
+### Sesi A34 (13 Des 2026): widget home screen (lebar 4x1 + kompak 2x2), gaya drawable
+- Permintaan user (+screenshot referensi widget now-playing kaca): widget seperti itu dengan warna/style/specular Seven; preview dulu (sudah disetujui), lalu pilih: DUA ukuran, cara DRAWABLE (bukan bitmap Canvas). Pertanyaan user: apakah widget tetap ada bila app di-force stop.
+- Jawaban jujur yang sudah diberikan: widget digambar launcher, jadi tampilan terakhir biasanya tetap, tapi force stop membatalkan semua PendingIntent app: tombol (bintang/play/prev/next) dan tap-buka mati sampai app dibuka lewat ikon; musik ikut berhenti (proses mati). Perilaku persis beda per launcher/HP, perlu diuji. Tanpa foreground service (tahap 4, masih BELUM) proses bisa dibekukan/dimatikan di background walau tanpa force stop, jadi tombol widget bisa tak merespons.
+- Gaya (preview): latar kaca gelap `#E014121A` + rim specular diagonal (gradient putih 60% -> 6% -> 32%, layer-list 1dp), teks `#F2F0F5`/`#B2ACBA`, tombol bulat/pill kaca. Tombol favorit = BINTANG (sama seperti app, bukan hati), berwarna accent app saat aktif.
+- [x] File baru di ROOT repo: `SevenWidget.java` (AppWidgetProvider; baca SharedPreferences `seven_widget`: title/artist/playing/liked/accent + `widget_art.png` sampul 192px dibulatkan; tombol = broadcast `my.sevenboy.seven.media.{play,pause,next,prev,like}`, tap root = buka app), `SevenWidgetWide.java`, `SevenWidgetSmall.java` (subclass kosong), folder `widget-res/` (drawable kaca/tombol/ikon vektor Material, layout `widget_wide`/`widget_small`, `xml/seven_widget_{wide,small}_info.xml`, `values/widget_strings.xml`).
+- [x] `MediaBridge.java`: aksi `like` -> event 6; `track()`/`state()` memanggil `SevenWidget.track/playing` (dibungkus try/catch Throwable); metode baru `liked(boolean,int accent)`. MediaBridge tetap di `media.dex`, SevenWidget di `classes.dex` APK; MediaBridge menemukannya lewat class loader app (parent InMemoryDexClassLoader).
+- [x] `android.patch` (diuji `git apply` di atas base-src + seven.patch): `android/media.rs` varian `MediaControlEvent::Like` (kode poll 6) + `Media::set_liked(liked, accent)` -> JNI `liked(ZI)V` hanya saat berubah; `ui/responses.rs` menangani `Like` (push `Action::Like(track, !liked)`); `ui/mod.rs` memanggil `m.set_liked(...)` tiap frame bersama `set_playing`.
+- [x] `build.yml`: langkah media menyusun `jbuild/widget-dex/classes.dex` (widget) dan `media.dex` (MediaBridge, `--classpath` widget-classes); langkah BARU "Add the home screen widgets" (`continue-on-error`): mengambil `AndroidManifest.xml` buatan cargo-apk dari `src/target/debug/apk/`, set `hasCode=true`, menambah 2 `<receiver>` widget, `aapt2 compile/link` ulang (res + widget-res), menyalin `lib/` (stored) dan `assets/` dari APK cargo-apk, menambah `classes.dex`, `zipalign`, tanda tangan debug keystore, hasil `SevenMusic-widgets.apk` (langkah "Name the APK" memilih APK terbaru). Ringkasan job mencetak receiver dari manifest akhir.
+- Belum dikompil/diuji (sandbox tanpa cargo/Android SDK). Risiko build: lokasi `AndroidManifest.xml` cargo-apk (diasumsikan di folder apk; bila tidak ada, log langkah menampilkan `ls`), `hasCode=true` pada NativeActivity, `extractNativeLibs`, debug keystore path, atribut `targetCellWidth`/`previewLayout` (API 31), `Option` tipe `Color32::r()` di `ui/mod.rs`. Risiko runtime: status `playing` di widget bisa basi bila proses mati (tidak ada deteksi); tombol widget hanya jalan selama proses app hidup.
+- [ ] User: ganti `android.patch`, `build.yml`, `MediaBridge.java`, `progress-android.md`; tambah `SevenWidget.java`, `SevenWidgetWide.java`, `SevenWidgetSmall.java`, folder `widget-res/` ke ROOT repo (di samping `icon.png`); push; bila job `app-apk` merah / langkah widget gagal, kirim `build.log` + log langkah "Add the home screen widgets". Uji: tekan lama home screen -> Widgets -> Seven Music; putar lagu, cek bintang/play/next; lalu force stop dan lihat perilaku di HP-mu.

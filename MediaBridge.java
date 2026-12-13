@@ -70,6 +70,7 @@ public class MediaBridge {
                 else if (action.equals(ACTION + "pause")) events.add(2);
                 else if (action.equals(ACTION + "next")) events.add(3);
                 else if (action.equals(ACTION + "prev")) events.add(4);
+                else if (action.equals(ACTION + "like")) events.add(6);
             }
         };
         IntentFilter filter = new IntentFilter();
@@ -77,6 +78,7 @@ public class MediaBridge {
         filter.addAction(ACTION + "pause");
         filter.addAction(ACTION + "next");
         filter.addAction(ACTION + "prev");
+        filter.addAction(ACTION + "like");
         if (Build.VERSION.SDK_INT >= 33) {
             a.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
             if (a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -140,7 +142,7 @@ public class MediaBridge {
         return p;
     }
 
-    /** The next button pressed on the system card: 1 play, 2 pause, 3 next, 4 previous, 5 stop; 0 none. */
+    /** The next button pressed on the system card or widget: 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 like; 0 none. */
     public int poll() {
         Integer e = events.poll();
         return e == null ? 0 : e.intValue();
@@ -159,6 +161,10 @@ public class MediaBridge {
             } catch (Throwable ignored) {
             }
         }
+        try {
+            SevenWidget.track(activity, title, artist, artPath);
+        } catch (Throwable ignored) {
+        }
         if (session == null) return;
         MediaMetadata.Builder m = new MediaMetadata.Builder();
         m.putString(MediaMetadata.METADATA_KEY_TITLE, title);
@@ -174,6 +180,10 @@ public class MediaBridge {
     public void state(boolean isPlaying, long position) {
         playing = isPlaying;
         positionMs = position;
+        try {
+            SevenWidget.playing(activity, isPlaying);
+        } catch (Throwable ignored) {
+        }
         if (session == null) return;
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP;
@@ -182,6 +192,14 @@ public class MediaBridge {
         b.setState(isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position, isPlaying ? 1.0f : 0.0f);
         session.setPlaybackState(b.build());
         post();
+    }
+
+    /** Whether the playing song is a favourite, and the app's accent colour, for the home screen widget. */
+    public void liked(boolean isLiked, int accent) {
+        try {
+            SevenWidget.liked(activity, isLiked, accent);
+        } catch (Throwable ignored) {
+        }
     }
 
     private PendingIntent button(String name, int code) {
