@@ -236,8 +236,14 @@ public class MediaBridge {
         n.setStyle(new Notification.MediaStyle()
                 .setMediaSession(session.getSessionToken())
                 .setShowActionsInCompactView(0, 1, 2));
+        Notification card = n.build();
         try {
-            manager.notify(NOTIFICATION_ID, n.build());
+            manager.notify(NOTIFICATION_ID, card);
+        } catch (Throwable ignored) {
+        }
+        // Holds the app in the foreground while it plays (absent from the plain APK).
+        try {
+            SevenService.update(activity, card, playing);
         } catch (Throwable ignored) {
         }
     }

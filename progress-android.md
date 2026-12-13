@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 13 Des 2026 (sesi A39)
+Terakhir diperbarui: 13 Des 2026 (sesi A45)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -420,4 +420,48 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - [x] Widget lebar: `SevenWidget.java` + `widget_wide.xml`: tombol bulat = play/pause, tombol kotak = next; favorit di widget lebar dibuang. Widget kecil tidak diubah.
 - Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
 - [ ] User: ganti `android.patch`, `SevenWidget.java`, `widget-res/layout/widget_wide.xml`, `progress-android.md`.
+
+### Sesi A40 (13 Des 2026): garis di artwork, pudar player, swipe ganti lagu
+- Laporan user (+screenshot): portrait, lirik mati, artwork bergaris; pudar otomatis hanya boleh saat lirik hidup dan judul/artis tidak ikut pudar; minta swipe next/prev di player penuh dan mini player.
+- [x] `phone.rs::faded_cover`: garis berasal dari strip yang tumpang tindih 1 pt (alpha dobel). Strip kini bersambung pas, 24 -> 48 strip.
+- [x] `phone.rs` (portrait): tombol/seek/volume hanya pudar saat tab Lirik; judul dan artis tidak pernah pudar. Lirik mati dan Up Next tidak pudar. Status bar + nav bar tetap sembunyi seperti dulu (`idle_bars`, tidak diubah). Landscape tidak diubah.
+- [x] `shell.rs::finger_skip`: swipe kanan->kiri = next, kiri->kanan = prev (min 60 pt, dominan horizontal, < 1 dtk) di player penuh portrait (kecuali seek, volume, daftar Up Next) dan mini player bar. Menampilkan bead yang sama dengan swipe touchpad. Tidak mengikuti setting `swipe_skip`.
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A41 (14 Des 2026): logo Home kadang turun
+- Laporan user (+screenshot, Senin 00:02): logo kiri atas turun.
+- Penyebab: kartu rekap mingguan (`recap::banner`, muncul mulai Senin bila cukup banyak putar) digambar di atas carousel. Gambar carousel menjulang sampai atas jendela dan menutupinya, tetapi ruang 72+16 pt tetap terpakai sehingga logo dan halaman turun.
+- [x] `pages.rs::home`: di portrait kartu dipindah ke bawah carousel, di atas Jump back in. Landscape tidak berubah.
+- [x] `recap.rs::banner`: di portrait dua baris (tinggi 116 pt), tombol View/Dismiss di baris bawah.
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A42 (14 Des 2026): notif "Kamu online lagi" muncul tanpa jaringan hilang
+- Laporan user: memutar musik, buka app lagi, muncul notif online lagi padahal jaringan tidak putus.
+- Dugaan penyebab (dari kode, belum dibuktikan di HP): thread `net-watch` gagal menjangkau internet saat app di belakang, verdict offline masih ada saat app dibuka, lalu segera pulih sehingga dianggap "kembali online".
+- [x] `offline.rs`: "offline" baru dipercaya bila bertahan 5 dtk selagi app menggambar frame (jeda > 2 dtk mengulang hitungan; watcher disuruh cek ulang segera). Notif hijau hanya muncul setelah offline yang dipercaya.
+- Efek: notif offline asli muncul sekitar 5 dtk lebih lambat, begitu juga perpindahan ke lagu unduhan.
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A43 (14 Des 2026): posisi logo Home dipastikan
+- User mengirim screenshot acuan (13 Des 19:08): posisi logo dan avatar di situ sudah benar; saat di-scroll berubah jadi "Home". Keduanya tidak diubah.
+- Logo turun tiba-tiba = kartu rekap mingguan (A41). Geseran 4 pt yang sempat dicoba dibatalkan.
+- [ ] User: ganti `android.patch` + `progress-android.md` (memuat A40 sampai A42).
+
+### Sesi A44 (14 Des 2026): jaringan putus setelah app lama ditinggal
+- Temuan user: setelah lama di luar app, app tidak menerima jaringan (sebab notif "online lagi").
+- Penyebab (dari kode): tidak ada foreground service, sehingga Android boleh memutus jaringan / membekukan app di belakang.
+- [x] Baru: `SevenService.java` (foreground service `mediaPlayback` + partial wake lock + Wi-Fi lock saat memutar; dilepas 10 menit setelah jeda).
+- [x] `MediaBridge.java`: menyerahkan notifikasi pemutaran ke service. `build.yml`: compile service, tambah `<service>` + izin FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, WAKE_LOCK di langkah widget.
+- Service hanya ada di APK hasil langkah "Add the home screen widgets"; bila langkah itu gagal, APK polos tidak punya perbaikan ini.
+- Saat tidak memutar apa pun, Android tetap boleh membatasi jaringan app di belakang; pulih saat app dibuka (notif palsu sudah ditangani A42).
+- Java diuji compile terhadap stub saja; belum dibuild/diuji di HP.
+- [ ] User: tambah `SevenService.java` (root), ganti `MediaBridge.java`, `.github/workflows/build.yml`, `android.patch`, `progress-android.md`.
+
+### Sesi A45 (14 Des 2026): perbaikan notif (A42) dibatalkan
+- Permintaan user: penyebab asli sudah ditangani (A44), jadi perubahan A42 di `offline.rs` dibatalkan. Notif offline/online kembali seperti semula (tanpa tunda 5 dtk).
+- Catatan: setelah jeda > 10 menit atau tanpa musik, Android masih bisa membatasi jaringan di belakang; bila notif "online lagi" muncul lagi saat itu, A42 bisa dipasang kembali.
+- [ ] User: ganti `android.patch` + `progress-android.md` (berkas A44 lain tetap dipakai).
 
