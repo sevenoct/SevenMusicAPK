@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 13 Des 2026 (sesi A34)
+Terakhir diperbarui: 13 Des 2026 (sesi A39)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -380,3 +380,44 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - [x] `build.yml`: langkah media menyusun `jbuild/widget-dex/classes.dex` (widget) dan `media.dex` (MediaBridge, `--classpath` widget-classes); langkah BARU "Add the home screen widgets" (`continue-on-error`): mengambil `AndroidManifest.xml` buatan cargo-apk dari `src/target/debug/apk/`, set `hasCode=true`, menambah 2 `<receiver>` widget, `aapt2 compile/link` ulang (res + widget-res), menyalin `lib/` (stored) dan `assets/` dari APK cargo-apk, menambah `classes.dex`, `zipalign`, tanda tangan debug keystore, hasil `SevenMusic-widgets.apk` (langkah "Name the APK" memilih APK terbaru). Ringkasan job mencetak receiver dari manifest akhir.
 - Belum dikompil/diuji (sandbox tanpa cargo/Android SDK). Risiko build: lokasi `AndroidManifest.xml` cargo-apk (diasumsikan di folder apk; bila tidak ada, log langkah menampilkan `ls`), `hasCode=true` pada NativeActivity, `extractNativeLibs`, debug keystore path, atribut `targetCellWidth`/`previewLayout` (API 31), `Option` tipe `Color32::r()` di `ui/mod.rs`. Risiko runtime: status `playing` di widget bisa basi bila proses mati (tidak ada deteksi); tombol widget hanya jalan selama proses app hidup.
 - [ ] User: ganti `android.patch`, `build.yml`, `MediaBridge.java`, `progress-android.md`; tambah `SevenWidget.java`, `SevenWidgetWide.java`, `SevenWidgetSmall.java`, folder `widget-res/` ke ROOT repo (di samping `icon.png`); push; bila job `app-apk` merah / langkah widget gagal, kirim `build.log` + log langkah "Add the home screen widgets". Uji: tekan lama home screen -> Widgets -> Seven Music; putar lagu, cek bintang/play/next; lalu force stop dan lihat perilaku di HP-mu.
+
+### Sesi A35 (13 Des 2026): redup saat buka app dipercepat
+- Laporan user (+rekaman): layar redup saat membuka app terlalu lama.
+- [x] `fx.rs::launch_intro`: `TAKES` 1,5 -> 0,8 dtk; tahan logo di tengah min 0,55 -> 0,25 dtk, maks 3 -> 1,5 dtk; hitam bawah terangkat u 0,35..0,7 (dulu 0,45..0,85), hitam atas u 0,45..0,85 (dulu 0,6..1,0). Halaman terang penuh sekitar 0,7 dtk setelah logo mulai terbang (dulu 1,5 dtk). Gerak logo tidak berubah, hanya lebih cepat.
+- Tidak diubah: jeda hitam sebelum frame pertama (waktu muat app).
+- Bila feed Home belum datang dalam 1,5 dtk, overlay tetap dibuka (halaman bisa masih kosong sebentar).
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A36 (13 Des 2026): pill tab bar mundur dulu saat pindah tab
+- Laporan user (+rekaman): animasi pill kacau saat berpindah tab: setelah jari diangkat pill kembali ke arah tab lama, lalu berbalik ke tab baru.
+- Penyebab: halaman baru berganti satu atau beberapa frame setelah tap, sehingga `lit_tab` masih tab lama dan target pill kembali ke sana.
+- [x] `tabbar.rs`: fungsi baru `going` menahan tab yang baru diketuk sebagai tab menyala sampai halaman berganti (batas 0,5 dtk). Dipakai tab bar portrait dan rail landscape (ikon terisi ikut benar).
+- [x] Arah regangan pill baru berbalik bila target bergeser > 0,2 slot (getaran jari tidak membuatnya melompat).
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A37 (13 Des 2026): keyboard tidak lagi muncul sendiri saat buka tab Search
+- Laporan user: membuka Search dari tab bar langsung memunculkan keyboard sebelum kolom search dipencet.
+- [x] `tabbar.rs::open`: `app.search_refocus = true` dibuang. Keyboard muncul hanya saat kolom search diketuk (tab bar portrait dan rail landscape).
+- Tidak diubah: fokus dari tombol hapus di kolom search, pintasan keyboard Search, dan memilih dari daftar saran/riwayat.
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A38 (13 Des 2026): widget bening, rim specular seperti di app
+- Permintaan user (+screenshot widget): buang warna widget jadi bening, specular lebih mirip app.
+- [x] Latar dan tombol: putih 6% / 8% (dulu `#E014121A`), tanpa blur (widget tidak bisa blur). Rim 1,3 dp dengan rumus `specular_rim` gaya Specular 26 (0,12 + 0,48 * lit^4), dibuat sebagai nine-patch di `widget-res/drawable-xxhdpi/` (`wg_plate_small`, `wg_plate_wide`, `wg_pill`, `wg_disc`); XML lama di `drawable/` kini hanya menunjuk ke PNG itu.
+- [x] Teks putih netral dengan bayangan tipis; sampul kosong (placeholder) abu netral.
+- Rim widget tidak mengikuti pilihan Outline di Settings.
+- Belum dikompil/diuji di HP (aapt2 tidak tersedia di sandbox).
+- [ ] User: salin folder `widget-res` (timpa) + `progress-android.md`.
+
+### Sesi A39 (13 Des 2026): pill masih mundur, mini player kosong disembunyikan, tombol widget lebar
+- Laporan user (+rekaman): bug pill masih ada; mini player tanpa lagu (logo + tombol mati) jangan tampil; widget: bintang jadi play/pause, play/pause jadi next.
+- Akar bug pill (dicek di sumber egui 0.37.0, `animation_manager.rs`): `animate_value_with_time` menghitung posisi saat ini dengan durasi BARU. Saat jari diangkat durasi ekor naik (0,09 -> 0,30) sehingga ekor pill melompat balik ke tab lama. Perbaikan A36 (`going`) hanya menutup sebagian.
+- [x] `tabbar.rs`: fungsi `glide` (easing per frame, tidak melompat saat durasi berubah) menggantikan `theme::anim` untuk start/end pill, portrait dan landscape. Gerak kini ease-out, bukan linear.
+- [x] Tanpa lagu: `shell.rs::player_bar` tidak menggambar apa pun, `tabbar::stack` / `bar_height` tidak menyisakan ruang. Muncul begitu ada lagu.
+- [x] Widget lebar: `SevenWidget.java` + `widget_wide.xml`: tombol bulat = play/pause, tombol kotak = next; favorit di widget lebar dibuang. Widget kecil tidak diubah.
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch.
+- [ ] User: ganti `android.patch`, `SevenWidget.java`, `widget-res/layout/widget_wide.xml`, `progress-android.md`.
+

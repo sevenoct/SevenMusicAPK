@@ -138,23 +138,24 @@ public class SevenWidget extends AppWidgetProvider {
             v.setImageViewResource(artId, id(c, "widget_cover", "drawable"));
         }
 
-        int starId = id(c, "star", "id");
-        v.setImageViewResource(starId, id(c, liked ? "ic_w_star_filled" : "ic_w_star", "drawable"));
-        v.setInt(starId, "setColorFilter", liked ? accent : TEXT);
-        v.setOnClickPendingIntent(starId, button(c, "like", 5));
-
         int playId = id(c, "play", "id");
         v.setImageViewResource(playId, id(c, playing ? "ic_w_pause" : "ic_w_play", "drawable"));
         v.setInt(playId, "setColorFilter", TEXT);
         v.setOnClickPendingIntent(playId, button(c, playing ? "pause" : "play", playing ? 2 : 3));
 
+        int nextId = id(c, "next", "id");
+        v.setInt(nextId, "setColorFilter", TEXT);
+        v.setOnClickPendingIntent(nextId, button(c, "next", 4));
+
+        // The wide one has play / pause and next only; favourite and previous are the compact's.
         if (!wide) {
+            int starId = id(c, "star", "id");
+            v.setImageViewResource(starId, id(c, liked ? "ic_w_star_filled" : "ic_w_star", "drawable"));
+            v.setInt(starId, "setColorFilter", liked ? accent : TEXT);
+            v.setOnClickPendingIntent(starId, button(c, "like", 5));
             int prevId = id(c, "prev", "id");
-            int nextId = id(c, "next", "id");
             v.setInt(prevId, "setColorFilter", TEXT);
-            v.setInt(nextId, "setColorFilter", TEXT);
             v.setOnClickPendingIntent(prevId, button(c, "prev", 1));
-            v.setOnClickPendingIntent(nextId, button(c, "next", 4));
         }
 
         Intent launch = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
