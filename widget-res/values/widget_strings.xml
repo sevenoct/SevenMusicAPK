@@ -1,1 +1,5 @@
-
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_wide_label">Now playing, wide</string>
+    <string name="widget_small_label">Now playing, compact</string>
+</resources>
