@@ -2,8 +2,11 @@ package my.sevenboy.seven;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -35,7 +38,7 @@ public class PickerActivity extends Activity {
             Intent pick;
             if ("save".equals(mode)) {
                 pick = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                pick.setType("application/json");
+                pick.setType(mimeFor(getIntent().getStringExtra("name")));
                 pick.putExtra(Intent.EXTRA_TITLE, getIntent().getStringExtra("name"));
             } else {
                 pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -59,7 +62,7 @@ public class PickerActivity extends Activity {
                     copy(new FileInputStream(file), getContentResolver().openOutputStream(uri, "wt"));
                     answer = "saved";
                 } else {
-                    File out = new File(getCacheDir(), "picked-" + System.nanoTime());
+                    File out = new File(getCacheDir(), "picked-" + System.nanoTime() + extensionOf(uri));
                     copy(getContentResolver().openInputStream(uri), new FileOutputStream(out));
                     answer = out.getAbsolutePath();
                 }
@@ -69,6 +72,34 @@ public class PickerActivity extends Activity {
         }
         result = answer;
         finish();
+    }
+
+    /** The file type the picker should offer for a name like "Seven lyrics.png" (so it is not given a .json ending). */
+    private static String mimeFor(String name) {
+        String n = name == null ? "" : name.toLowerCase();
+        int dot = n.lastIndexOf('.');
+        if (dot < 0) return "application/octet-stream";
+        String ext = n.substring(dot + 1);
+        if ("json".equals(ext)) return "application/json";
+        String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return type != null ? type : "application/octet-stream";
+    }
+
+    /** The picked file's own ending (".mp3", ".png"), which later steps use to tell what it is. */
+    private String extensionOf(Uri uri) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                int dot = n == null ? -1 : n.lastIndexOf('.');
+                if (dot >= 0 && n.length() - dot <= 8) return n.substring(dot);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) { }
+        }
+        return "";
     }
 
     private static void copy(InputStream in, OutputStream out) throws java.io.IOException {

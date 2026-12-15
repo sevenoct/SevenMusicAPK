@@ -5877,3 +5877,420 @@ index ff86531..8737ec2 100644
      let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
          ui.set_min_width(content_width);
          add(ui)
+diff --git a/src/android/filedialog.rs b/src/android/filedialog.rs
+index c042a71..a9486db 100644
+--- a/src/android/filedialog.rs
++++ b/src/android/filedialog.rs
+@@ -50,6 +50,8 @@ impl FileDialog {
+ pub enum Job {
+     SaveBackup,
+     RestoreBackup,
++    /// A downloaded song, copied to a place the listener picks.
++    SaveSong,
+ }
+ 
+ static PENDING: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
+@@ -57,7 +59,7 @@ static PENDING: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
+ /// Opens the picker. Saving writes `file` to where the listener chooses; opening ignores it.
+ /// False when this build has no picker.
+ pub fn begin(job: Job, name: &str, file: &Path) -> bool {
+-    let mode = if job == Job::SaveBackup { "save" } else { "open" };
++    let mode = if job == Job::RestoreBackup { "open" } else { "save" };
+     let started = crate::media::start_picker(mode, name, &file.to_string_lossy());
+     if started {
+         *PENDING.lock().unwrap() = Some(job);
+diff --git a/src/downloads.rs b/src/downloads.rs
+index 401377c..7c3199b 100644
+--- a/src/downloads.rs
++++ b/src/downloads.rs
+@@ -136,9 +136,15 @@ pub fn pick_folder(ctx: &egui::Context) {
+     });
+ }
+ 
++/// Whether this build can show the downloads folder in a file manager. Android keeps the
++/// songs in the app's own storage, which no other app (the Files app included) can browse.
++pub const CAN_OPEN_FOLDER: bool = cfg!(not(target_os = "android"));
++
+ pub fn open_folder() {
+     let dir = folder();
+     let _ = std::fs::create_dir_all(&dir);
++    #[cfg(target_os = "android")]
++    return;
+     #[cfg(windows)]
+     let _ = std::process::Command::new("explorer").arg(dir).spawn();
+     #[cfg(target_os = "macos")]
+@@ -149,6 +155,11 @@ pub fn open_folder() {
+ 
+ /// Open the song's folder in Explorer with the file selected.
+ pub fn show_file(path: &Path) {
++    #[cfg(target_os = "android")]
++    {
++        let _ = path;
++        return;
++    }
+     #[cfg(windows)]
+     {
+         use std::os::windows::process::CommandExt;
+@@ -174,6 +185,22 @@ pub fn show_file(path: &Path) {
+     }
+ }
+ 
++/// Delete the song's file from this device and forget it. False when it had no file.
++pub fn remove(video_id: &str) -> bool {
++    let mut st = STATE.write().unwrap();
++    let Some(entry) = st.index.remove(video_id) else { return false };
++    let removed = !entry.path.exists() || std::fs::remove_file(&entry.path).is_ok();
++    if !removed {
++        // Still there (read-only, say): keep it listed rather than let the next scan re-add it unseen.
++        st.index.insert(video_id.to_owned(), entry);
++        return false;
++    }
++    if let Ok(json) = serde_json::to_vec(&st.index) {
++        let _ = std::fs::write(&st.file, json);
++    }
++    true
++}
++
+ /// The song's file, if it's downloaded and still there.
+ pub fn path(video_id: &str) -> Option<PathBuf> {
+     STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).filter(|p| p.is_file())
+diff --git a/src/i18n.rs b/src/i18n.rs
+index 93ad1e0..480c16e 100644
+--- a/src/i18n.rs
++++ b/src/i18n.rs
+@@ -208,6 +208,9 @@ const TABLE: &[(&str, &str)] = &[
+     ("Share", "Bagikan"),
+     ("Download", "Unduh"),
+     ("Show in folder", "Tampilkan di folder"),
++    ("Save a copy", "Simpan salinan"),
++    ("Saved a copy", "Salinan tersimpan"),
++    ("Delete from device", "Hapus dari perangkat"),
+     ("Remove like", "Batal suka"),
+     ("Remove from playlist", "Hapus dari playlist"),
+     ("Remove from library", "Hapus dari pustaka"),
+diff --git a/src/ui/actions.rs b/src/ui/actions.rs
+index c18526c..870a9bf 100644
+--- a/src/ui/actions.rs
++++ b/src/ui/actions.rs
+@@ -278,6 +278,24 @@ impl App {
+                 let for_video = if self.playing_as().is_some_and(|s| s.id == track.id) { self.current_id().map(str::to_owned) } else { None };
+                 self.backend.request(Req::Download { track, for_video });
+             }
++            Action::DeleteDownload(track) => {
++                if crate::downloads::remove(&track.id) {
++                    self.selection.clear();
++                    self.toast(format!("Deleted \u{201c}{}\u{201d} from this device", track.title));
++                } else {
++                    self.toast("Couldn't delete that file. Try again.");
++                }
++            }
++            Action::SaveCopy(track) => {
++                let Some(path) = crate::downloads::path(&track.id) else {
++                    self.toast("That file is no longer on this device.");
++                    return;
++                };
++                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("song").to_owned();
++                if !crate::filedialog::begin(crate::filedialog::Job::SaveSong, &name, &path) {
++                    self.toast("Couldn't save a copy. Try again.");
++                }
++            }
+             Action::DownloadBatch(tracks) => {
+                 let count = tracks.len();
+                 self.toast(format!("Queued {count} songs to download..."));
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index 307e92d..74e1d3a 100644
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -230,6 +230,10 @@ pub enum Action {
+     RemoveFromPlaylist { playlist: String, items: Vec<(String, String)> },
+     Download(Track),
+     DownloadBatch(Vec<Track>),
++    /// Delete a downloaded song's file from this device.
++    DeleteDownload(Track),
++    /// Save a copy of a downloaded song to a place the listener picks.
++    SaveCopy(Track),
+     NewPlaylist(Vec<Track>),
+     EditPlaylist,
+     /// The open playlist's collaboration settings.
+diff --git a/src/ui/pages.rs b/src/ui/pages.rs
+index 896cd56..df21295 100644
+--- a/src/ui/pages.rs
++++ b/src/ui/pages.rs
+@@ -2861,18 +2861,19 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+                 .color(theme::text_dim()),
+         );
+         ui.add_space(10.0);
+-        ui.horizontal(|ui| {
++        ui.horizontal_wrapped(|ui| {
+             if pill(ui, "Sync folder", None, false).clicked() {
+                 crate::downloads::sync_local_files();
+                 app.toast("Synced local music folder");
+             }
+-            if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
++            if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
+                 crate::downloads::open_folder();
+             }
+         });
+         return;
+     }
+-    ui.horizontal(|ui| {
++    // Wraps onto a second line on a narrow (portrait) screen instead of running off its edge.
++    ui.horizontal_wrapped(|ui| {
+         if pill(ui, "Play", Some(icon::PLAY), true).clicked() {
+             app.actions.push(Action::Play(songs.clone(), 0));
+         }
+@@ -2883,7 +2884,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+             crate::downloads::sync_local_files();
+             app.toast("Synced local music folder");
+         }
+-        if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
++        if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
+             crate::downloads::open_folder();
+         }
+     });
+@@ -4191,6 +4192,12 @@ pub(super) fn picked(app: &mut App, ctx: &egui::Context) {
+                 app.toast(crate::i18n::t("Backup saved"));
+             }
+         }
++        crate::filedialog::Job::SaveSong => {
++            // The song stays where it is; the copy went to the chosen place.
++            if file.is_some() {
++                app.toast(crate::i18n::t("Saved a copy"));
++            }
++        }
+         crate::filedialog::Job::RestoreBackup => {
+             if let Some(path) = file {
+                 restore_from(app, ctx, &path);
+@@ -4248,7 +4255,7 @@ fn settings_downloads(ui: &mut Ui) {
+                 crate::downloads::pick_folder(ui.ctx());
+             }
+             ui.add_space(6.0);
+-            if pill(ui, "Open", Some(icon::FOLDER_OPEN), false).clicked() {
++            if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open", Some(icon::FOLDER_OPEN), false).clicked() {
+                 crate::downloads::open_folder();
+             }
+         });
+diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
+index 8737ec2..64838ed 100644
+--- a/src/ui/widgets.rs
++++ b/src/ui/widgets.rs
+@@ -1325,8 +1325,16 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
+     }
+     match crate::downloads::path(&t.id) {
+         Some(path) => {
+-            if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
+-                crate::downloads::show_file(&path);
++            if crate::downloads::CAN_OPEN_FOLDER {
++                if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
++                    crate::downloads::show_file(&path);
++                }
++            } else if menu_action(ui, Some(icon::FOLDER_OPEN), "Save a copy") {
++                // The songs live in the app's own storage, so they are copied out instead.
++                acts.push(Action::SaveCopy(t.clone()));
++            }
++            if menu_action(ui, Some(icon::TRASH_2), "Delete from device") {
++                acts.push(Action::DeleteDownload(t.clone()));
+             }
+         }
+         None => {
+diff --git a/src/android/filedialog.rs b/src/android/filedialog.rs
+index a9486db..36984ca 100644
+--- a/src/android/filedialog.rs
++++ b/src/android/filedialog.rs
+@@ -27,12 +27,15 @@ impl FileDialog {
+         self
+     }
+ 
++    /// Android's picker; waits for the answer, so call it from a worker thread only (every
++    /// caller already does). The file is copied into the app's cache with its extension kept.
+     pub fn pick_file(self) -> Option<PathBuf> {
+-        None
++        ask("open", "", "").map(PathBuf::from)
+     }
+ 
++    /// The picker takes one file at a time here.
+     pub fn pick_files(self) -> Option<Vec<PathBuf>> {
+-        None
++        self.pick_file().map(|f| vec![f])
+     }
+ 
+     pub fn pick_folder(self) -> Option<PathBuf> {
+@@ -44,6 +47,28 @@ impl FileDialog {
+     }
+ }
+ 
++/// Asks the picker and waits for its answer: `None` when nothing was chosen (or no picker).
++/// Never call it from the UI thread; the picker is another screen and answers much later.
++fn ask(mode: &str, name: &str, file: &str) -> Option<String> {
++    if !crate::media::start_picker(mode, name, file) {
++        return None;
++    }
++    let give_up = std::time::Instant::now() + std::time::Duration::from_secs(600);
++    while std::time::Instant::now() < give_up {
++        std::thread::sleep(std::time::Duration::from_millis(200));
++        if let Some(answer) = crate::media::picker_result() {
++            return (!answer.is_empty()).then_some(answer);
++        }
++    }
++    None
++}
++
++/// Saves a copy of `file` where the listener picks, under `name`. Waits for the picker
++/// (worker threads only). True when the copy was written.
++pub fn save_copy(name: &str, file: &Path) -> bool {
++    ask("save", name, &file.to_string_lossy()).is_some()
++}
++
+ /// What a file the listener is being asked for is for. The picker is another screen and
+ /// answers later, so these are asked with `begin` and collected with `finished` each frame.
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+diff --git a/src/ui/lyrics_share.rs b/src/ui/lyrics_share.rs
+index ca898a1..667d050 100644
+--- a/src/ui/lyrics_share.rs
++++ b/src/ui/lyrics_share.rs
+@@ -347,12 +347,13 @@ impl LyricsShare {
+         self.work = Some(Work::Save(rx));
+         self.message = None;
+         std::thread::spawn(move || {
+-            let path = crate::filedialog::FileDialog::new().set_title("Save lyrics card").add_filter("PNG image", &["png"]).set_file_name("Seven lyrics.png").save_file();
+-            let result = match path {
+-                None => Ok(None),
+-                Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
+-                Some(path) => save_png(&path, &image).map(|()| Some(path)).map_err(|e| format!("Could not save PNG: {e}")),
++            // Written first, then handed to Android's picker, which copies it where the listener chooses.
++            let stage = crate::data_dir().join("Seven lyrics.png");
++            let result = match save_png(&stage, &image) {
++                Err(e) => Err(format!("Could not save PNG: {e}")),
++                Ok(()) => Ok(crate::filedialog::save_copy("Seven lyrics.png", &stage).then(|| PathBuf::from("Seven lyrics.png"))),
+             };
++            let _ = fs::remove_file(&stage);
+             let _ = tx.send(result);
+             wake.request_repaint();
+         });
+diff --git a/src/ui/recap.rs b/src/ui/recap.rs
+index f417176..0fa7bdd 100644
+--- a/src/ui/recap.rs
++++ b/src/ui/recap.rs
+@@ -227,11 +227,14 @@ fn write_png(shot: &egui::ColorImage, card: Rect, ppp: f32) {
+     let bytes: Vec<u8> = (y0..y1).flat_map(|y| shot.pixels[y * sw + x0..y * sw + x1].iter().flat_map(|p| [p.r(), p.g(), p.b(), 255])).collect();
+     let Some(img) = image::RgbaImage::from_raw((x1 - x0) as u32, (y1 - y0) as u32, bytes) else { return };
+     std::thread::spawn(move || {
+-        let path = crate::filedialog::FileDialog::new().set_title(crate::i18n::t("Save weekly recap")).add_filter("PNG image", &["png"]).set_file_name("Seven weekly recap.png").save_file();
+-        if let Some(path) = path
+-            && let Err(e) = img.save(path)
+-        {
+-            eprintln!("recap: could not save the image: {e}");
++        // Written first, then handed to Android's picker, which copies it where the listener chooses.
++        let stage = crate::data_dir().join("Seven weekly recap.png");
++        match img.save(&stage) {
++            Ok(()) => {
++                crate::filedialog::save_copy("Seven weekly recap.png", &stage);
++            }
++            Err(e) => eprintln!("recap: could not save the image: {e}"),
+         }
++        let _ = std::fs::remove_file(&stage);
+     });
+ }
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index 74e1d3a..78d4fe6 100644
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -2607,7 +2607,7 @@ impl eframe::App for App {
+         self.sync_look();
+         let look = self.look();
+         // Now playing is dark; once it's most of the way up, so is the player bar under it.
+-        let np = theme::anim_bool(&ctx, "np-open", self.np_open && self.current().is_some(), 0.42);
++        let np = nowplaying::progress(&ctx, self.np_open && self.current().is_some());
+         // The picture belongs to the player: it ends when the player goes down, and the
+         // decoder stops with it rather than running a clip nothing is showing. What it
+         // returns to is the setting, so the V key is a hand on the same light.
+diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
+index 9b8ece3..271a051 100644
+--- a/src/ui/nowplaying.rs
++++ b/src/ui/nowplaying.rs
+@@ -52,12 +52,46 @@ pub(super) fn lyrics_shown(app: &App, ctx: &egui::Context) -> bool {
+     app.np_open && view(app, ctx) == NpTab::Lyrics
+ }
+ 
++/// Where a finger dragging the player down has taken it: the share of the window's height
++/// it has gone down (present only while the finger is on it).
++pub(super) fn drag_id() -> egui::Id {
++    egui::Id::new("np-drag-down")
++}
++
++/// How far up now playing stands, 0 (away) to 1 (fully up). It slides by itself when opened
++/// or closed, follows a finger that drags it down, and from where the finger let go it
++/// either goes on down (closed) or springs back up.
++pub(super) fn progress(ctx: &egui::Context, open: bool) -> f32 {
++    let base = theme::anim_bool(ctx, "np-open", open, 0.42);
++    let keep_id = egui::Id::new("np-drag-keep");
++    // (frame it was last moved on, the share of the way up the finger left it at)
++    let (pass, mut keep): (u64, f32) = ctx.data(|d| d.get_temp(keep_id)).unwrap_or((u64::MAX, 1.0));
++    let this_pass = ctx.cumulative_pass_nr();
++    if pass != this_pass {
++        if let Some(down) = ctx.data(|d| d.get_temp::<f32>(drag_id())).filter(|_| open) {
++            keep = (1.0 - down).clamp(0.0, 1.0);
++        } else if open && keep < 0.999 {
++            // Let go without closing: back up.
++            let dt = ctx.input(|i| i.stable_dt).min(0.05);
++            keep += (1.0 - keep) * (1.0 - (-dt * 14.0).exp());
++            if keep > 0.999 {
++                keep = 1.0;
++            }
++            ctx.request_repaint();
++        } else if base <= 0.001 {
++            keep = 1.0;
++        }
++        ctx.data_mut(|d| d.insert_temp(keep_id, (this_pass, keep)));
++    }
++    base * keep
++}
++
+ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+     use crate::preset::BgMode;
+     if !app.np_open {
+         app.clock_mode = false;
+     }
+-    let t = theme::anim_bool(ctx, "np-open", app.np_open && app.current().is_some(), 0.42);
++    let t = progress(ctx, app.np_open && app.current().is_some());
+     if t <= 0.001 {
+         return;
+     }
+diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
+index 9ea670d..14de7b0 100644
+--- a/src/ui/nowplaying/phone.rs
++++ b/src/ui/nowplaying/phone.rs
+@@ -130,15 +130,30 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, now: f64, track: &crate::model::T
+         let zone = Rect::from_min_max(pos2(r.left(), bleed.top()), pos2(r.right(), zone_bottom.max(r.top() + 34.0)));
+         let sw = ui.interact(zone, ui.scope_id().with("np-phone-swipe"), Sense::drag());
+         let sid = egui::Id::new("np-phone-swipe-sum");
++        // The player goes down with the finger (`nowplaying::progress` reads this), and on
++        // letting go it closes if it was taken a good way down or thrown downwards.
++        let height = ctx.content_rect().height().max(1.0);
+         if sw.drag_started() {
+             ctx.data_mut(|d| d.insert_temp(sid, 0.0f32));
+         }
+         if sw.dragged() {
+             let dy = sw.drag_delta().y;
+-            ctx.data_mut(|d| *d.get_temp_mut_or_default::<f32>(sid) += dy);
++            let sum = ctx.data_mut(|d| {
++                let sum = d.get_temp_mut_or_default::<f32>(sid);
++                *sum += dy;
++                *sum
++            });
++            ctx.data_mut(|d| d.insert_temp(super::drag_id(), (sum / height).clamp(0.0, 1.0)));
+         }
+-        if sw.drag_stopped() && ctx.data(|d| d.get_temp::<f32>(sid)).unwrap_or(0.0) > 70.0 {
+-            app.np_open = false;
++        if sw.drag_stopped() {
++            let sum = ctx.data(|d| d.get_temp::<f32>(sid)).unwrap_or(0.0);
++            let speed = ctx.input(|i| i.pointer.velocity().y);
++            // A throw only counts with a little distance behind it, so a tap's jitter cannot close it.
++            if sum > height * 0.2 || (speed > 700.0 && sum > 24.0) {
++                app.np_open = false;
++            }
++            ctx.data_mut(|d| d.remove::<f32>(super::drag_id()));
++            ctx.request_repaint();
+         }
+         let handle = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0), vec2(40.0, 5.0));
+         painter.rect_filled(handle, 2.5, Color32::from_white_alpha((170.0 * calm) as u8));

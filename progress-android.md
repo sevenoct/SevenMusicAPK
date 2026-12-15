@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 13 Des 2026 (sesi A62)
+Terakhir diperbarui: 15 Des 2026 (sesi A65)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -583,3 +583,34 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - Diperiksa: `cargo check` host lolos. Belum diuji di HP.
 - [ ] User: ganti `android.patch` + `progress-android.md`.
 
+### Sesi A63 (15 Des 2026): halaman Downloads: Open folder, Show in folder, tombol terpotong, Delete from device
+- Laporan user: di tab Downloads, Open folder dan Show in folder tidak berfungsi; tombol Open folder terpotong di portrait; minta opsi "Delete from device" di menu titik tiga.
+- Catatan: build `app-apk` gagal karena `seven.patch` di repo versi lama (sebelum A61: tanpa `gacha.rs`/`sfx.rs`, masih ada `fx::note_title`), sedangkan `android.patch` sudah di-rebase di atas versi A61. 4 hunk gagal (`fx.rs`, `mod.rs`, `pages.rs`, `tabbar.rs`). Perbaikannya: user mengganti `seven.patch` dengan versi Windows terbaru. Bagian sesi ini diuji terhadap `seven.patch` lama itu: hanya 4 hunk tadi yang gagal, hunk baru terpasang.
+- Penyebab Open/Show in folder: unduhan ada di penyimpanan privat app (`<data>/Music/Seven Music`), tidak bisa dibuka aplikasi lain; kodenya memanggil `xdg-open` yang tidak ada di Android.
+- [x] `downloads.rs`: `CAN_OPEN_FOLDER` (false di Android), `open_folder`/`show_file` no-op di Android, baru `remove(video_id)` (hapus file + entri indeks, simpan `downloads.json`).
+- [x] `pages.rs`: baris tombol Downloads (kosong dan berisi) memakai `horizontal_wrapped` supaya turun baris di portrait; tombol Open folder (Downloads) dan Open (Settings > Storage) disembunyikan di Android.
+- [x] `widgets.rs::song_actions`: di Android "Show in folder" diganti "Save a copy"; semua platform dapat "Delete from device" untuk lagu yang sudah diunduh.
+- [x] `mod.rs`/`actions.rs`: `Action::DeleteDownload` (hapus + toast) dan `Action::SaveCopy` (buka picker simpan).
+- [x] `android/filedialog.rs`: `Job::SaveSong`; mode picker "save" untuk SaveBackup dan SaveSong. `pages.rs::picked`: SaveSong hanya toast "Saved a copy" (file asli tidak dihapus, beda dengan SaveBackup). `i18n.rs`: tiga teks baru.
+- Perubahan ditempel di AKHIR `android.patch` (bagian file yang sama muncul dua kali; `git apply` memprosesnya berurutan). Saat `android.patch` dibuat ulang dengan `git diff`, ini menyatu sendiri.
+- Belum ada yang diubah untuk: "Open folder" log di Settings > Diagnostics (`open_log_folder` juga memakai `xdg-open`, jadi tidak jalan di Android).
+- Belum dikompil (sandbox tanpa crate) dan belum diuji di HP.
+- [ ] User: ganti `seven.patch` (versi Windows terbaru), `android.patch`, `progress-android.md`.
+
+### Sesi A64 (15 Des 2026): Save weekly recap (dan pemilih file lain) tidak berfungsi
+- Laporan user: weekly recap tidak bisa disimpan; minta semua yang bermasalah serupa diperbaiki.
+- Penyebab: `FileDialog::save_file/pick_file/pick_files` di `android/filedialog.rs` masih stub yang selalu menjawab "tidak ada file". Hanya backup yang sudah memakai picker Android (A59). Terdampak: Save weekly recap, Save lyrics card, Upload music, foto profil, logo judul album kustom.
+- [x] `android/filedialog.rs`: `ask` (memulai picker lalu menunggu jawaban; HANYA untuk thread pekerja, semua pemanggil memang di thread sendiri; batas 10 menit), `pick_file`/`pick_files` kini memakai picker "open" (satu file; salinan di cache dengan ekstensi asli), baru `save_copy(name, file)`.
+- [x] `recap.rs` dan `lyrics_share.rs`: PNG ditulis dulu ke `data_dir`, lalu `save_copy` menyalinnya ke tempat pilihan user, lalu file sementara dihapus. Kartu lirik: pesan "Saved PNG to Seven lyrics.png".
+- [x] `PickerActivity.java`: mode save memakai tipe MIME dari nama file (dulu selalu `application/json`, sehingga PNG/audio bisa diberi akhiran .json); mode open menyimpan ekstensi asli file di cache (upload musik memeriksa ekstensi).
+- Masih stub: `pick_folder` (tombol Change di Download folder). SAF folder butuh `ACTION_OPEN_DOCUMENT_TREE` dan izin tetap; folder unduhan juga ada di penyimpanan privat, jadi belum berguna.
+- Belum dikompil (sandbox tanpa crate); Java hanya diperiksa sintaksnya. Belum diuji di HP.
+- [ ] User: ganti `android.patch`, `PickerActivity.java`, `progress-android.md` (`build.yml` tidak berubah).
+
+### Sesi A65 (15 Des 2026): tutup player dengan tarikan yang mengikuti jari + lempar cepat
+- Permintaan user (+video layar): menyentuh garis atas player lalu menarik ke bawah harus menutup player sambil mengikuti jari, atau cepat bila dilempar. Di video, player diam saat ditarik dan baru menutup setelah jari lepas.
+- [x] `nowplaying.rs`: `progress(ctx, open)` menggantikan `anim_bool("np-open")` (dipakai `overlay` dan `mod.rs`): posisi player = animasi buka/tutup x faktor jari. Selama jari turun faktornya = 1 - (jarak tarik / tinggi layar); lepas tanpa menutup: pegas kembali naik; lepas dan menutup: lanjut turun dari posisi jari (bukan loncat ke atas dulu). `drag_id()` = jarak tarik (0..1), hanya ada selama jari menyentuh.
+- [x] `nowplaying/phone.rs` (zona swipe atas, sama seperti sebelumnya): mengisi `drag_id` tiap frame; saat lepas, menutup bila jarak > 20% tinggi layar, ATAU kecepatan > 700 pt/dtk dengan jarak minimal 24 pt (supaya getar jari saat mengetuk tidak menutup). Dulu: hanya jarak > 70 pt saat lepas, tanpa mengikuti jari.
+- Angka 20%, 700, 24, dan kecepatan pegas (14) bisa disetel bila terasa kurang pas.
+- Belum dikompil dan belum diuji di HP.
+- [ ] User: ganti `android.patch`, `progress-android.md` (`build.yml` tidak berubah). `seven.patch` terbaru dari Windows juga masih perlu diganti.
