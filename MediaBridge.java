@@ -43,6 +43,11 @@ public class MediaBridge {
     private Bitmap art = null;
     private boolean playing = false;
     private long positionMs = 0;
+    /** The newest position asked for with the seek bar (milliseconds); -1 when none is waiting. */
+    private volatile long seekMs = -1;
+    /** Repeat mode: 0 off, 1 all, 2 one. */
+    private int repeat = 0;
+    private boolean liked = false;
 
     /** Runs on the Java main thread, so the session's callbacks arrive there too. */
     public void init(Activity a) {
@@ -59,6 +64,17 @@ public class MediaBridge {
             @Override public void onSkipToNext() { events.add(3); }
             @Override public void onSkipToPrevious() { events.add(4); }
             @Override public void onStop() { events.add(5); }
+            @Override public void onSeekTo(long pos) {
+                seekMs = Math.max(0, pos);
+                events.add(7);
+                // The bar follows the finger at once; the player's own state corrects it later.
+                positionMs = Math.max(0, pos);
+                publishState();
+            }
+            @Override public void onCustomAction(String action, android.os.Bundle extras) {
+                if ("repeat".equals(action)) events.add(8);
+                else if ("like".equals(action)) events.add(6);
+            }
         });
         session.setActive(true);
 
@@ -71,6 +87,7 @@ public class MediaBridge {
                 else if (action.equals(ACTION + "next")) events.add(3);
                 else if (action.equals(ACTION + "prev")) events.add(4);
                 else if (action.equals(ACTION + "like")) events.add(6);
+                else if (action.equals(ACTION + "repeat")) events.add(8);
             }
         };
         IntentFilter filter = new IntentFilter();
@@ -79,6 +96,7 @@ public class MediaBridge {
         filter.addAction(ACTION + "next");
         filter.addAction(ACTION + "prev");
         filter.addAction(ACTION + "like");
+        filter.addAction(ACTION + "repeat");
         if (Build.VERSION.SDK_INT >= 33) {
             a.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
             if (a.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -196,10 +214,17 @@ public class MediaBridge {
         return p;
     }
 
-    /** The next button pressed on the system card or widget: 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 like; 0 none. */
+    /** The next button pressed on the system card or widget: 1 play, 2 pause, 3 next, 4 previous, 5 stop, 6 like, 7 seek (see takeSeek), 8 repeat; 0 none. */
     public int poll() {
         Integer e = events.poll();
         return e == null ? 0 : e.intValue();
+    }
+
+    /** The position the seek bar was moved to, in milliseconds, once; -1 when none. */
+    public long takeSeek() {
+        long m = seekMs;
+        seekMs = -1;
+        return m;
     }
 
     /** A new song: its names, cover (a file path, or empty) and length. */
@@ -292,14 +317,45 @@ public class MediaBridge {
             SevenWidget.playing(activity, isPlaying);
         } catch (Throwable ignored) {
         }
+        publishState();
+        post();
+    }
+
+    /** The session's play state, seek bar and the repeat / favourite buttons. */
+    private void publishState() {
         if (session == null) return;
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
-                | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP;
+                | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_STOP
+                | PlaybackState.ACTION_SEEK_TO;
         PlaybackState.Builder b = new PlaybackState.Builder();
         b.setActions(actions);
-        b.setState(isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position, isPlaying ? 1.0f : 0.0f);
+        b.setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, positionMs, playing ? 1.0f : 0.0f);
+        int repeatIcon = repeatIcon();
+        if (repeatIcon != 0) b.addCustomAction("repeat", repeatLabel(), repeatIcon);
+        int likeIcon = likeIcon();
+        if (likeIcon != 0) b.addCustomAction("like", liked ? "Unfavourite" : "Favourite", likeIcon);
         session.setPlaybackState(b.build());
-        post();
+    }
+
+    /** An icon of the app's own (drawable/ic_n_*, shipped with the widget resources); 0 where this build has none. */
+    private int icon(String name) {
+        try {
+            return activity.getResources().getIdentifier(name, "drawable", activity.getPackageName());
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    private int repeatIcon() {
+        return icon(repeat == 2 ? "ic_n_repeat_one" : repeat == 1 ? "ic_n_repeat_on" : "ic_n_repeat");
+    }
+
+    private String repeatLabel() {
+        return repeat == 2 ? "Repeat one" : repeat == 1 ? "Repeat all" : "Repeat off";
+    }
+
+    private int likeIcon() {
+        return icon(liked ? "ic_n_star_on" : "ic_n_star");
     }
 
     /** Whether the playing song is a favourite, and the app's accent colour, for the home screen widget. */
@@ -308,6 +364,19 @@ public class MediaBridge {
             SevenWidget.liked(activity, isLiked, accent);
         } catch (Throwable ignored) {
         }
+        if (liked != isLiked) {
+            liked = isLiked;
+            publishState();
+            post();
+        }
+    }
+
+    /** The repeat mode (0 off, 1 all, 2 one), for the card's repeat button. */
+    public void repeatMode(int mode) {
+        if (repeat == mode) return;
+        repeat = mode;
+        publishState();
+        post();
     }
 
     private PendingIntent button(String name, int code) {
@@ -334,6 +403,9 @@ public class MediaBridge {
         n.setOngoing(playing);
         n.setShowWhen(false);
         n.setVisibility(Notification.VISIBILITY_PUBLIC);
+        // Before Android 13 the card is built from these buttons; from 13 on, from the session.
+        int repeatIcon = repeatIcon();
+        if (repeatIcon != 0) n.addAction(action(repeatIcon, repeatLabel(), button("repeat", 5)));
         n.addAction(action(android.R.drawable.ic_media_previous, "Previous", button("prev", 1)));
         if (playing) {
             n.addAction(action(android.R.drawable.ic_media_pause, "Pause", button("pause", 2)));
@@ -341,9 +413,13 @@ public class MediaBridge {
             n.addAction(action(android.R.drawable.ic_media_play, "Play", button("play", 3)));
         }
         n.addAction(action(android.R.drawable.ic_media_next, "Next", button("next", 4)));
+        int likeIcon = likeIcon();
+        if (likeIcon != 0) n.addAction(action(likeIcon, liked ? "Unfavourite" : "Favourite", button("like", 6)));
+        // Compact view: previous, play / pause, next (shifted by one when the repeat button leads).
+        int lead = repeatIcon != 0 ? 1 : 0;
         n.setStyle(new Notification.MediaStyle()
                 .setMediaSession(session.getSessionToken())
-                .setShowActionsInCompactView(0, 1, 2));
+                .setShowActionsInCompactView(lead, lead + 1, lead + 2));
         Notification card = n.build();
         try {
             manager.notify(NOTIFICATION_ID, card);

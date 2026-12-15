@@ -1350,10 +1350,10 @@ index 0000000..8a4ead2
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
-index 0000000..0d29c3c
+index 0000000..1a28b76
 --- /dev/null
 +++ b/src/android/media.rs
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,334 @@
 +//! Android media session: makes Seven a music app to the system, so playing in the
 +//! background shows the media card (notification shade, lock screen, the phone's dynamic
 +//! bar) with the title, artist, cover and the play / pause / previous / next buttons.
@@ -1382,6 +1382,10 @@ index 0000000..0d29c3c
 +    Previous,
 +    /// The star on the home screen widget: favourite or unfavourite the playing song.
 +    Like,
++    /// The seek bar of the system media card: jump to this position, in milliseconds.
++    Seek(u64),
++    /// The repeat button of the system media card: off -> all -> one -> off.
++    Repeat,
 +}
 +
 +/// The Java `MediaBridge` object, once it has been made on the Java main thread.
@@ -1491,6 +1495,14 @@ index 0000000..0d29c3c
 +            4 => MediaControlEvent::Previous,
 +            5 => MediaControlEvent::Stop,
 +            6 => MediaControlEvent::Like,
++            7 => {
++                let ms = bridge(|env, b| Ok(env.call_method(b, "takeSeek", "()J", &[])?.j()?)).unwrap_or(-1);
++                if ms < 0 {
++                    continue;
++                }
++                MediaControlEvent::Seek(ms as u64)
++            }
++            8 => MediaControlEvent::Repeat,
 +            _ => continue,
 +        };
 +        // With no window being drawn (the app is in the background, the screen is off) the
@@ -1581,6 +1593,8 @@ index 0000000..0d29c3c
 +    sent: Option<(f32, Instant)>,
 +    /// Favourite state and accent colour last sent to the home screen widget.
 +    liked: Option<(bool, u32)>,
++    /// Repeat mode last sent to the media card: 0 off, 1 all, 2 one.
++    repeat: Option<u8>,
 +}
 +
 +impl Media {
@@ -1598,7 +1612,7 @@ index 0000000..0d29c3c
 +        if !POLLING.swap(true, Relaxed) {
 +            let _ = std::thread::Builder::new().name("media-buttons".into()).spawn(move || poll_loop(tx, wake));
 +        }
-+        Some(Self { playing: None, pos: 0.0, sent: None, liked: None })
++        Some(Self { playing: None, pos: 0.0, sent: None, liked: None, repeat: None })
 +    }
 +
 +    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
@@ -1629,6 +1643,21 @@ index 0000000..0d29c3c
 +        });
 +        if sent.is_some() {
 +            self.liked = Some((liked, accent));
++        }
++    }
++
++    /// Called every frame: the repeat mode (0 off, 1 all, 2 one), for the media card's repeat
++    /// button. The card hears about it only when it changes.
++    pub fn set_repeat(&mut self, mode: u8) {
++        if self.repeat == Some(mode) {
++            return;
++        }
++        let sent = bridge(|env, b| {
++            env.call_method(b, "repeatMode", "(I)V", &[JValue::Int(mode as i32)])?;
++            Ok(())
++        });
++        if sent.is_some() {
++            self.repeat = Some(mode);
 +        }
 +    }
 +
@@ -2924,7 +2953,7 @@ index 480a592..667d050 100644
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f5..26ba94e 100644
+index 82ee8f5..d097124 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -3023,7 +3052,7 @@ index 82ee8f5..26ba94e 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2424,14 @@ impl App {
+@@ -2388,8 +2424,19 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -3035,10 +3064,15 @@ index 82ee8f5..26ba94e 100644
 +            m.set_position(self.audio.status.position().as_secs_f32());
              m.set_playing(playing);
 +            m.set_liked(liked, accent);
++            m.set_repeat(match self.queue.repeat {
++                Repeat::Off => 0,
++                Repeat::All => 1,
++                Repeat::One => 2,
++            });
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2603,11 @@ impl eframe::App for App {
+@@ -2561,8 +2608,11 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -3050,7 +3084,7 @@ index 82ee8f5..26ba94e 100644
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2617,7 @@ impl eframe::App for App {
+@@ -2572,7 +2622,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -3059,7 +3093,7 @@ index 82ee8f5..26ba94e 100644
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2646,9 @@ impl eframe::App for App {
+@@ -2601,6 +2651,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -3069,7 +3103,7 @@ index 82ee8f5..26ba94e 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2662,9 @@ impl eframe::App for App {
+@@ -2614,7 +2667,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -3080,7 +3114,7 @@ index 82ee8f5..26ba94e 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2676,7 @@ impl eframe::App for App {
+@@ -2626,7 +2681,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -3089,7 +3123,7 @@ index 82ee8f5..26ba94e 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2687,7 @@ impl eframe::App for App {
+@@ -2637,7 +2692,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -3098,7 +3132,7 @@ index 82ee8f5..26ba94e 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2706,13 @@ impl eframe::App for App {
+@@ -2656,6 +2711,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -3112,7 +3146,7 @@ index 82ee8f5..26ba94e 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2737,15 @@ impl eframe::App for App {
+@@ -2680,13 +2742,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -3132,7 +3166,7 @@ index 82ee8f5..26ba94e 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2756,7 @@ impl eframe::App for App {
+@@ -2697,6 +2761,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -3140,7 +3174,7 @@ index 82ee8f5..26ba94e 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2771,11 @@ impl eframe::App for App {
+@@ -2711,7 +2776,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -3153,7 +3187,7 @@ index 82ee8f5..26ba94e 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2828,20 @@ impl eframe::App for App {
+@@ -2764,6 +2833,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -4280,7 +4314,7 @@ index 3592a62..04d5f79 100644
  
  fn keys(app: &App, ui: &mut Ui) -> Option<Step> {
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250f..360a7dc 100644
+index dc7250f..c5806ce 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -4707,6 +4741,15 @@ index dc7250f..360a7dc 100644
          if let Some(tex) = beside {
              ui.horizontal_top(|ui| {
                  let sig_w = (full * 0.28).clamp(120.0, 210.0);
+@@ -2341,7 +2481,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+             list(ui, &rows, &app.liked, h, 0, h, true, false, plain, ListCtx { sel: &mut app.selection, page: &app.page, collection: None, indices: None }, &mut app.actions);
+         }
+         LibTab::Uploads => {
+-            ui.horizontal(|ui| {
++            ui.horizontal_wrapped(|ui| {
+                 if pill(ui, "Upload music", Some(icon::UPLOAD), true).clicked() {
+                     app.pick_uploads(ui.ctx());
+                 }
 @@ -2479,16 +2619,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
          ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
          return;
@@ -4768,7 +4811,17 @@ index dc7250f..360a7dc 100644
              crate::downloads::open_folder();
          }
      });
-@@ -2880,16 +3029,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2801,7 +2950,8 @@ fn local(app: &mut App, ui: &mut Ui, now: f64) {
+     };
+     ui.label(RichText::new(line).font(theme::regular(13.0)).color(theme::text_dim()));
+     ui.add_space(12.0);
+-    ui.horizontal(|ui| {
++    // Wraps onto a second line on a narrow (portrait) screen instead of running off its edge.
++    ui.horizontal_wrapped(|ui| {
+         if !songs.is_empty() {
+             if pill(ui, "Play", Some(icon::PLAY), true).clicked() {
+                 app.actions.push(Action::Play(songs.to_vec(), 0));
+@@ -2880,16 +3030,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -4791,7 +4844,7 @@ index dc7250f..360a7dc 100644
              ui.add_space(4.0);
              ui.label(RichText::new("Saved in app").font(theme::regular(21.0)).color(theme::text()));
              let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
-@@ -3053,7 +3203,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
+@@ -3053,7 +3204,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
      ("Window", "Tray, swipes and frame rate"),
      ("Diagnostics", "Logs to help find a bug"),
      ("Storage", "Cache and space used"),
@@ -4799,7 +4852,7 @@ index dc7250f..360a7dc 100644
      ("About Seven", "Credits and thanks"),
  ];
  
-@@ -3179,7 +3328,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
+@@ -3179,7 +3329,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
      settings_artists(app, ui); // Signature
      settings_window(app, ui); // Window, Diagnostics
      settings_storage(app, ui);
@@ -4807,7 +4860,7 @@ index dc7250f..360a7dc 100644
      settings_credits(app, ui);
  }
  
-@@ -3208,7 +3356,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
+@@ -3208,7 +3357,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
          "Signature" => settings_artists(app, ui),
          "Window" | "Diagnostics" => settings_window(app, ui),
          "Storage" => settings_storage(app, ui),
@@ -4815,7 +4868,7 @@ index dc7250f..360a7dc 100644
          "About Seven" => settings_credits(app, ui),
          _ => {}
      }
-@@ -3339,11 +3486,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3339,11 +3487,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              ui.add_space(14.0);
              // The few numbers.
              let gap = 10.0;
@@ -4835,7 +4888,7 @@ index dc7250f..360a7dc 100644
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  if style == 1 || style == 2 {
                      super::shell::specular_rim(ui.painter(), r, 14.0, style, 1.0);
-@@ -3465,10 +3617,35 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+@@ -3465,19 +3618,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
                      ],
                  ];
                  let gap = ui.spacing().item_spacing.x;
@@ -4869,9 +4922,30 @@ index dc7250f..360a7dc 100644
 +                        continue;
 +                    }
                      let total: f32 = links.iter().map(|(l, _)| pill_width(ui, l)).sum::<f32>() + gap * (links.len() as f32 - 1.0);
-                     ui.horizontal(|ui| {
-                         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-@@ -4027,15 +4204,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
+-                    ui.horizontal(|ui| {
+-                        ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
++                    // Centred when they fit in one line; wrapped (not cut off) when they don't.
++                    let fits = total <= ui.available_width();
++                    let mut line = |ui: &mut Ui| {
++                        if fits {
++                            ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
++                        }
+                         for (label, url) in links.iter() {
+                             if widgets::pill(ui, label, None, true).clicked() {
+                                 ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+                             }
+                         }
+-                    });
++                    };
++                    if fits {
++                        ui.horizontal(|ui| line(ui));
++                    } else {
++                        ui.horizontal_wrapped(|ui| line(ui));
++                    }
+                 }
+ 
+                 credit_heading(ui, "STANDING ON GOOD SHOULDERS");
+@@ -4027,15 +4214,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
      });
  }
  
@@ -4899,7 +4973,7 @@ index dc7250f..360a7dc 100644
          Err(e) => {
              log::warn!("backup failed: {e:#}");
              app.toast(crate::i18n::t("Couldn't save the backup. Try again."));
-@@ -4043,11 +4229,44 @@ fn save_backup(app: &mut App) {
+@@ -4043,11 +4239,44 @@ fn save_backup(app: &mut App) {
      }
  }
  
@@ -4948,7 +5022,7 @@ index dc7250f..360a7dc 100644
          Ok(b) => b,
          Err(e) => {
              log::warn!("restore: {e:#}");
-@@ -4056,8 +4275,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
+@@ -4056,8 +4285,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
          }
      };
      let ask = format!("{} {}\n\n{}", crate::i18n::t("Playlists in this backup:"), backup.playlists.len(), crate::i18n::t("Restore it and restart Seven?"));
@@ -4959,7 +5033,7 @@ index dc7250f..360a7dc 100644
          return;
      }
      match crate::backup::stage(app.backend.data_dir(), &backup) {
-@@ -4086,7 +4305,7 @@ fn settings_downloads(ui: &mut Ui) {
+@@ -4086,7 +4315,7 @@ fn settings_downloads(ui: &mut Ui) {
                  crate::downloads::pick_folder(ui.ctx());
              }
              ui.add_space(6.0);
@@ -4968,7 +5042,7 @@ index dc7250f..360a7dc 100644
                  crate::downloads::open_folder();
              }
          });
-@@ -4576,66 +4795,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4576,66 +4805,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -5035,7 +5109,16 @@ index dc7250f..360a7dc 100644
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -5197,7 +5356,6 @@ fn section_icon(title: &str) -> Option<char> {
+@@ -4904,7 +5073,7 @@ fn network(app: &mut App, ui: &mut Ui) {
+             let custom = Setting::Custom(app.proxy_url.trim().to_owned());
+             let saved = app.proxy_saved == custom;
+             let mut save = false;
+-            ui.horizontal(|ui| {
++            ui.horizontal_wrapped(|ui| {
+                 save = pill(ui, if saved { "Saved" } else { "Save" }, None, !saved).clicked() && !saved;
+                 ui.add_space(8.0);
+                 ui.label(RichText::new("A password in the address is kept in Windows Credential Manager.").font(theme::regular(12.5)).color(theme::text_dim()));
+@@ -5197,7 +5366,6 @@ fn section_icon(title: &str) -> Option<char> {
          "Dynamic island" => icon::MUSIC,
          "Player appearance" => icon::DISC_3,
          "Window" => icon::MAXIMIZE_2,
@@ -5043,7 +5126,7 @@ index dc7250f..360a7dc 100644
          "Storage" => icon::FOLDER_OPEN,
          "Diagnostics" => icon::HISTORY,
          "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +5384,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +5394,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -5106,7 +5189,7 @@ index dc7250f..360a7dc 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +5443,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +5453,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -5183,7 +5266,7 @@ index dd5e346..0fa7bdd 100644
      });
  }
 diff --git a/src/ui/responses.rs b/src/ui/responses.rs
-index 74a85d6..d509484 100644
+index 74a85d6..ecdd3b4 100644
 --- a/src/ui/responses.rs
 +++ b/src/ui/responses.rs
 @@ -4,7 +4,7 @@ use std::collections::HashSet;
@@ -5195,10 +5278,18 @@ index 74a85d6..d509484 100644
  
  use crate::audio::{AudioCmd, AudioEvent};
  use crate::backend::{Req, Resp};
-@@ -98,6 +98,12 @@ impl App {
+@@ -98,6 +98,20 @@ impl App {
                  MediaControlEvent::Toggle => self.toggle(),
                  MediaControlEvent::Next => self.next(),
                  MediaControlEvent::Previous => self.prev(),
++                MediaControlEvent::Seek(ms) => self.actions.push(Action::Seek(ms as f32 / 1000.0)),
++                MediaControlEvent::Repeat => {
++                    self.queue.repeat = match self.queue.repeat {
++                        Repeat::Off => Repeat::All,
++                        Repeat::All => Repeat::One,
++                        Repeat::One => Repeat::Off,
++                    };
++                }
 +                MediaControlEvent::Like => {
 +                    if let Some(t) = self.playing_track().cloned() {
 +                        let liked = self.liked.contains(&t.id);
@@ -6201,7 +6292,7 @@ index 0af8bdc..9440d19 100644
          carry = None;
      }
 diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
-index ff86531..64838ed 100644
+index ff86531..d969626 100644
 --- a/src/ui/widgets.rs
 +++ b/src/ui/widgets.rs
 @@ -226,17 +226,46 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill
@@ -6383,7 +6474,30 @@ index ff86531..64838ed 100644
  }
  
  /// Colored ambient halo / drop shadow under artwork.
-@@ -1693,6 +1805,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
+@@ -1534,7 +1646,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
+         t.plays.map(|n| format!("{} plays", crate::backend::compact(n)))
+     };
+     let mid = wide && !o.sub_album && (o.show_album || o.artist_col);
+-    let (title_w, plays_x, album_x) = match (mid, o.artist_col, &plays) {
++    // The plays figure gets a column of its own only where there is room for it beside the
++    // title and the length; on a phone it rides on the artist line instead, so it can never
++    // be drawn over the duration.
++    let col_plays = plays.as_ref().filter(|_| avail >= 470.0);
++    let (title_w, plays_x, album_x) = match (mid, o.artist_col, &col_plays) {
+         (true, true, _) => (avail * 0.45, None, Some(x + avail * 0.5)),
+         (true, false, Some(_)) => (avail * 0.45, Some(x + avail * 0.82), Some(x + avail * 0.5)),
+         (true, false, None) => (avail * 0.55, None, Some(x + avail * 0.6)),
+@@ -1574,6 +1690,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
+     if let Some(px) = plays_x
+         && let Some(p) = &plays
+     {
++        // Never past the room left of the length, whatever the row's width.
++        let pw = ui.painter().layout_no_wrap(p.clone(), theme::regular(13.5), Color32::PLACEHOLDER).size().x;
++        let px = px.min(right - dur_w - pw - 6.0).max(x);
+         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), theme::text_dim());
+     }
+     if let Some(ax) = album_x {
+@@ -1693,6 +1812,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
      next as f32 * step
  }
  
@@ -6461,7 +6575,7 @@ index ff86531..64838ed 100644
  /// Horizontal scroller that animates between aligned pages of cards or song columns.
  pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
      let sid = egui::Id::unique(("hscroll", id));
-@@ -1718,7 +1901,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1718,7 +1908,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
          target = Some(t);
          ui.ctx().data_mut(|d| d.insert_temp(target_id, t));
      }
@@ -6477,7 +6591,7 @@ index ff86531..64838ed 100644
      if let Some(t) = target {
          let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::SPEED);
          area = area.horizontal_scroll_offset(v);
-@@ -1726,8 +1917,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1726,8 +1924,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
              ui.ctx().data_mut(|d| d.remove::<f32>(target_id));
          }
      }
