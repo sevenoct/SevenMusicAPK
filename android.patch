@@ -3081,10 +3081,10 @@ index a21bc7b..9b8ece3 100644
      let playing = if app.mix_hold().is_some() { app.audio.status.outgoing_playing() } else { app.playing() };
 diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
 new file mode 100644
-index 0000000..172f1d7
+index 0000000..9ea670d
 --- /dev/null
 +++ b/src/ui/nowplaying/phone.rs
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,481 @@
 +//! Android: the Now Playing sheet laid out like a phone music app.
 +//!
 +//! Upright: the artwork runs edge to edge from the top of the window and melts into the
@@ -3246,7 +3246,25 @@ index 0000000..172f1d7
 +    // The song's name and the two buttons.
 +    let (title_font, artist_font, artist_dy) = if upright && art { (theme::semibold(22.0), theme::regular(17.0), 30.0) } else { (theme::semibold(18.0), theme::regular(14.5), 25.0) };
 +    text_at(ui, title_pos, &track.title, title_font, theme::with_alpha(theme::text(), title_k), title_w.max(60.0));
-+    text_at(ui, pos2(title_pos.x, title_pos.y + artist_dy), &track.artist_line(), artist_font, theme::with_alpha(theme::text_dim(), title_k), title_w.max(60.0));
++    let artist_at = text_at(ui, pos2(title_pos.x, title_pos.y + artist_dy), &track.artist_line(), artist_font.clone(), theme::with_alpha(theme::text_dim(), title_k), title_w.max(60.0));
++    // A tap on an artist's name opens their page, and the player steps aside.
++    let artist_tap = artist_at.expand2(vec2(6.0, 8.0));
++    if track.first_artist_id().is_some() && title_k > 0.25 {
++        let resp = named(ui.interact(artist_tap, ui.scope_id().with("np-phone-artist"), Sense::click()), "Open the artist");
++        if resp.clicked() {
++            // With more than one name on the line, the one under the finger.
++            let x = resp.interact_pointer_pos().map_or(0.0, |p| p.x - artist_at.left());
++            let mut end = 0.0;
++            let tapped = track.artists.iter().find(|a| {
++                end += painter.layout_no_wrap(format!("{}, ", a.name), artist_font.clone(), Color32::WHITE).size().x;
++                x <= end
++            });
++            if let Some(id) = tapped.and_then(|a| a.id.as_deref()).or_else(|| track.first_artist_id()) {
++                app.np_open = false;
++                app.actions.push(super::super::Action::Open(crate::model::Target::Artist(id.to_owned())));
++            }
++        }
++    }
 +    like_button(app, &mut ctl, &ctx, star_c[0], &heard);
 +    options_menu(app, &mut ctl, Rect::from_center_size(star_c[1], Vec2::splat(34.0)), &heard);
 +
@@ -3304,6 +3322,7 @@ index 0000000..172f1d7
 +        if tab == NpTab::Lyrics {
 +            buttons.push(Rect::from_min_size(pos2(x0, r.top() + 34.0), Vec2::splat(52.0)));
 +        }
++        buttons.push(artist_tap);
 +        rest(ui, now, tab, &buttons, &words);
 +    }
 +    ctx.data_mut(|d| d.remove::<Vec<Rect>>(egui::Id::new("lyr-hits")));
@@ -4763,7 +4782,7 @@ index f6d8360..faf2132 100644
      // Frames only while it fades in or out; in between it just waits.
      if (0.25..4.1).contains(&age) {
 diff --git a/src/ui/tabbar.rs b/src/ui/tabbar.rs
-index 19c4eca..064b021 100644
+index 19c4eca..5f35e10 100644
 --- a/src/ui/tabbar.rs
 +++ b/src/ui/tabbar.rs
 @@ -25,8 +25,8 @@ use crate::theme;
@@ -4833,14 +4852,20 @@ index 19c4eca..064b021 100644
  struct Tab {
      name: &'static str,
      off: &'static [u8],
-@@ -58,7 +107,9 @@ const TABS: [Tab; 4] = [
-     Tab { name: "Home", off: glyphs::HOME, on: glyphs::HOME_FILLED, size: 22.0 },
-     Tab { name: "Search", off: glyphs::SEARCH, on: glyphs::SEARCH_FILLED, size: 22.0 },
-     Tab { name: "Library", off: glyphs::LIBRARY, on: glyphs::LIBRARY_FILLED, size: 24.0 },
+@@ -55,10 +104,12 @@ struct Tab {
+ }
+ 
+ const TABS: [Tab; 4] = [
+-    Tab { name: "Home", off: glyphs::HOME, on: glyphs::HOME_FILLED, size: 22.0 },
+-    Tab { name: "Search", off: glyphs::SEARCH, on: glyphs::SEARCH_FILLED, size: 22.0 },
+-    Tab { name: "Library", off: glyphs::LIBRARY, on: glyphs::LIBRARY_FILLED, size: 24.0 },
 -    Tab { name: "Settings", off: glyphs::SETTINGS, on: glyphs::SETTINGS_FILLED, size: 24.0 },
-+    // The gear fills far more of its square than the others (0.92 of it to their 0.62), so it
-+    // is drawn smaller to look the same size.
-+    Tab { name: "Settings", off: glyphs::SETTINGS, on: glyphs::SETTINGS_FILLED, size: 16.5 },
++    Tab { name: "Home", off: glyphs::HOME, on: glyphs::HOME_FILLED, size: 33.0 },
++    Tab { name: "Search", off: glyphs::SEARCH, on: glyphs::SEARCH_FILLED, size: 33.0 },
++    Tab { name: "Library", off: glyphs::LIBRARY, on: glyphs::LIBRARY_FILLED, size: 32.0 },
++    // The gear fills far more of its square than the others (0.92 of it to their 0.62), so its
++    // size is the smaller number: all four show about 20 pt of drawing.
++    Tab { name: "Settings", off: glyphs::SETTINGS, on: glyphs::SETTINGS_FILLED, size: 23.0 },
  ];
  
  /// The tab the page on screen belongs to. A page no tab owns (an album, an artist)
@@ -5406,7 +5431,7 @@ index 19c4eca..064b021 100644
          carry = None;
      }
 diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
-index ff86531..07ff5ce 100644
+index ff86531..7bc04e2 100644
 --- a/src/ui/widgets.rs
 +++ b/src/ui/widgets.rs
 @@ -226,17 +226,46 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill
@@ -5582,13 +5607,13 @@ index ff86531..07ff5ce 100644
 +                if moved.length() > 8.0 {
 +                    s.way = if moved.x.abs() > moved.y.abs() { 1 } else { 2 };
 +                    if s.way == 2 {
-+                        ui.scroll_with_delta(vec2(0.0, moved.y));
++                        ui.scroll_with_delta_animation(vec2(0.0, moved.y), egui::style::ScrollAnimation::none());
 +                        hold = Some(s.start);
 +                    }
 +                }
 +            }
 +        } else if s.way == 2 {
-+            ui.scroll_with_delta(vec2(0.0, delta.y));
++            ui.scroll_with_delta_animation(vec2(0.0, delta.y), egui::style::ScrollAnimation::none());
 +            hold = Some(s.start);
 +        }
 +    } else {
@@ -5602,7 +5627,7 @@ index ff86531..07ff5ce 100644
 +            (s.fling, s.until) = (0.0, 0.0);
 +        } else {
 +            if s.fling.abs() > 30.0 {
-+                ui.scroll_with_delta(vec2(0.0, s.fling * dt));
++                ui.scroll_with_delta_animation(vec2(0.0, s.fling * dt), egui::style::ScrollAnimation::none());
 +                s.fling *= (-dt * 4.0).exp();
 +                ctx.request_repaint();
 +            } else {
