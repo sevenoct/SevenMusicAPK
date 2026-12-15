@@ -151,6 +151,33 @@ public class MediaBridge {
         }
     }
 
+    /**
+     * Takes the listener to the page where Seven is allowed to write to shared storage (the
+     * Download folder and the like): "All files access" on Android 11+, the storage permission
+     * prompt below that. True when the page or prompt was opened, or access is already there.
+     */
+    public boolean askStorage() {
+        if (activity == null) return false;
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                if (android.os.Environment.isExternalStorageManager()) return true;
+                try {
+                    Intent i = new Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION",
+                            android.net.Uri.parse("package:" + activity.getPackageName()));
+                    activity.startActivity(i);
+                } catch (Throwable e) {
+                    // Some builds lack the per-app page: the general list does the same job.
+                    activity.startActivity(new Intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"));
+                }
+            } else {
+                activity.requestPermissions(new String[] { "android.permission.WRITE_EXTERNAL_STORAGE" }, 7002);
+            }
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     /** The picker's answer, once; null while it is still up. */
     public String takePick() {
         try {

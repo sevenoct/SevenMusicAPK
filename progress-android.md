@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 15 Des 2026 (sesi A65)
+Terakhir diperbarui: 15 Des 2026 (sesi A67)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -614,3 +614,23 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - Angka 20%, 700, 24, dan kecepatan pegas (14) bisa disetel bila terasa kurang pas.
 - Belum dikompil dan belum diuji di HP.
 - [ ] User: ganti `android.patch`, `progress-android.md` (`build.yml` tidak berubah). `seven.patch` terbaru dari Windows juga masih perlu diganti.
+
+### Sesi A66 (15 Des 2026): fade Home terpotong di batas status bar (portrait dan landscape)
+- Laporan user (+rekaman layar, portrait lalu landscape): saat Home di-scroll, fade di atas terpotong: di portrait gambar sampul tampak mentah (terang) di atas garis batas bawah status bar lalu tiba-tiba gelap di bawahnya, logo "7" ikut terpotong di garis itu; di landscape pita atas (belakang status bar) juga terang dengan tepi keras di kiri/kanan dan kolase sampul di kanan terpotong.
+- Penyebab: `fx::home_fade` (fade tebal Home yang muncul saat scroll, `k * 0.96`) memakai `ctx.content_rect()` yang sudah dikecilkan sebesar inset bar sejak A24, dan `Context::layer_painter` yang ber-clip ke rect itu. Rect "solid" dari `screen.min` ke `inner.top()` jadi tinggi 0 (inner = area aman), gradien baru mulai di bawah status bar, dan sisi kanan berhenti di `inner.right()` (margin halaman). Pola yang sama seperti bug A26/A27 untuk fade halaman lain, tapi `home_fade` tidak ikut diperbaiki.
+- [x] `fx.rs::home_fade`: di Android memakai `layout::window_painter` + `layout::bleed`; bagian solid kini dari tepi ATAS jendela sampai `inner.top()`, lalu gradien 84 pt; lebar penuh jendela (kiri sampai kanan, termasuk strip notch dan margin kanan). Desktop tidak berubah.
+- [x] `fx.rs::mode_fade` (pudar saat ganti mode gelap/terang): dilukis dengan `window_painter` ke seluruh jendela, bukan `content_rect`, supaya status bar tidak tertinggal terang/gelap sendiri.
+- [x] `hero.rs::show` (carousel lebar / landscape): wash warna sampul di Android mulai dari tepi atas jendela, lebar penuh jendela (dulu mulai di bawah status bar dan berhenti di margin kanan, jadi ada tepi keras). Desktop tidak berubah.
+- Tidak diubah: fade atas carousel portrait (`hero::compact`, sudah dari tepi atas jendela), `top_fade` (tetap mati di Android), `pages.rs::page_wash`.
+- Belum dikompil/diuji di HP (sandbox tanpa cargo). `android.patch` dibuat ulang lewat `git diff` (satu diff gabungan, bukan urutan sesi), diuji `git apply` di atas base-src + seven.patch: pohon hasil identik dengan pohon kerja; kurung seimbang. Risiko build rendah: `Context`/`Painter` dipakai seperti di `pages.rs::page`.
+- Risiko tampilan: saat scroll > 80 pt, logo "7" di belakang status bar kini ikut tertutup fade (disengaja, ia berubah jadi kata "Home"); bila di landscape fade menutupi sesuatu di strip atas rail yang seharusnya terlihat, kirim screenshot.
+- [ ] User: ganti `android.patch` + `progress-android.md` (build.yml dan MediaBridge.java tidak berubah), push, pasang, scroll Home sedikit di portrait dan landscape, kirim screenshot/rekaman bagian atas.
+
+### Sesi A67 (15 Des 2026): sudut atas player membulat saat ditarik
+- Permintaan user (+rekaman layar): saat player ditarik ke bawah, sudut kiri dan kanan atasnya masih siku; mau rounded, tapi jangan terlalu bulat.
+- [x] `nowplaying.rs`: fungsi baru `round_top` + konstanta `PULL_RADIUS = 20.0` pt. Dipanggil di `overlay` setelah backdrop dan scrim (sebelum isi player), juga di cabang clock mode. Radius tumbuh dari 0 ke 20 pt selama ~2,5% pertama jarak turun (`(1 - t) * 40` di-clamp 0..1), jadi tarikan kecil sudah terlihat membulat; saat player sampai penuh di atas (t = 1) sudut kembali siku. Berlaku juga saat player meluncur masuk/keluar lewat animasi buka/tutup.
+- Cara kerja: backdrop player digambar lewat beberapa jalur (shader, mesh gradien, cover, isi rata) yang tidak bisa di-clip ke bentuk rounded. Jadi dilukis cincin warna `shell::page_ground` DI LUAR garis rounded (`rect_stroke`, `StrokeKind::Outside`, lebar `r * 0,6 + 2`) dengan painter yang ber-clip ke rect player (`bg`, sudah mencakup area di belakang status bar). Yang tersisa hanya dua potongan sudut atas, dengan lengkung anti-alias. Sudut bawah tidak disentuh.
+- Catatan tampilan: potongan sudut berwarna hitam (ground halaman). Bila halaman di belakang sedang terang (mis. gambar carousel Home), sudutnya tampak sedikit gelap. Bila mengganggu, langkah berikut: redupkan halaman di belakang player seiring tarikan, atau ganti warna potongan.
+- Radius lebih kecil/besar: ubah `PULL_RADIUS` (16..28 wajar).
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik). Risiko build rendah: `Painter::rect_stroke(rect, CornerRadius, Stroke, StrokeKind)` sama seperti pemakaian lain di `hero.rs`/`nowplaying.rs`.
+- [ ] User: ganti `android.patch` + `progress-android.md` (build.yml dan MediaBridge.java tidak berubah), push, pasang, tarik player ke bawah pelan-pelan dan cek sudut atas.

@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 76adaa6..064c27b 100644
+index 76adaa6..4e392aa 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -5,6 +5,13 @@ edition = "2024"
@@ -84,7 +84,7 @@ index 76adaa6..064c27b 100644
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
-@@ -101,5 +116,49 @@ panic = "unwind"
+@@ -101,5 +116,58 @@ panic = "unwind"
  [profile.dev.package."*"]
  opt-level = 2
  
@@ -120,6 +120,15 @@ index 76adaa6..064c27b 100644
 +
 +[[package.metadata.android.uses_permission]]
 +name = "android.permission.READ_EXTERNAL_STORAGE"
++
++# Songs are saved in Download/Seven Music (or a folder the listener picks): writing there with
++# plain file calls needs "All files access" on Android 11+ (the listener allows it on a system
++# page, see `downloads::writable`), the storage permission below that.
++[[package.metadata.android.uses_permission]]
++name = "android.permission.MANAGE_EXTERNAL_STORAGE"
++
++[[package.metadata.android.uses_permission]]
++name = "android.permission.WRITE_EXTERNAL_STORAGE"
 +
 +[package.metadata.android.sdk]
 +min_sdk_version = 26
@@ -292,10 +301,10 @@ index 0000000..e7e6562
 +}
 diff --git a/src/android/filedialog.rs b/src/android/filedialog.rs
 new file mode 100644
-index 0000000..c042a71
+index 0000000..69a1578
 --- /dev/null
 +++ b/src/android/filedialog.rs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,147 @@
 +//! Android stand-in for the desktop file dialogs (`rfd`). Every dialog answers "nothing
 +//! chosen" until the Android picker (SAF) is wired in at stage 5.
 +
@@ -325,21 +334,48 @@ index 0000000..c042a71
 +        self
 +    }
 +
++    /// Android's picker; waits for the answer, so call it from a worker thread only (every
++    /// caller already does). The file is copied into the app's cache with its extension kept.
 +    pub fn pick_file(self) -> Option<PathBuf> {
-+        None
++        ask("open", "", "").map(PathBuf::from)
 +    }
 +
++    /// The picker takes one file at a time here.
 +    pub fn pick_files(self) -> Option<Vec<PathBuf>> {
-+        None
++        self.pick_file().map(|f| vec![f])
 +    }
 +
++    /// Android's folder picker (`PickerActivity` mode "folder"); the answer is the folder's path
++    /// on shared storage. Worker threads only, like `pick_file`.
 +    pub fn pick_folder(self) -> Option<PathBuf> {
-+        None
++        ask("folder", "", "").map(PathBuf::from)
 +    }
 +
 +    pub fn save_file(self) -> Option<PathBuf> {
 +        None
 +    }
++}
++
++/// Asks the picker and waits for its answer: `None` when nothing was chosen (or no picker).
++/// Never call it from the UI thread; the picker is another screen and answers much later.
++fn ask(mode: &str, name: &str, file: &str) -> Option<String> {
++    if !crate::media::start_picker(mode, name, file) {
++        return None;
++    }
++    let give_up = std::time::Instant::now() + std::time::Duration::from_secs(600);
++    while std::time::Instant::now() < give_up {
++        std::thread::sleep(std::time::Duration::from_millis(200));
++        if let Some(answer) = crate::media::picker_result() {
++            return (!answer.is_empty()).then_some(answer);
++        }
++    }
++    None
++}
++
++/// Saves a copy of `file` where the listener picks, under `name`. Waits for the picker
++/// (worker threads only). True when the copy was written.
++pub fn save_copy(name: &str, file: &Path) -> bool {
++    ask("save", name, &file.to_string_lossy()).is_some()
 +}
 +
 +/// What a file the listener is being asked for is for. The picker is another screen and
@@ -348,6 +384,8 @@ index 0000000..c042a71
 +pub enum Job {
 +    SaveBackup,
 +    RestoreBackup,
++    /// A downloaded song, copied to a place the listener picks.
++    SaveSong,
 +}
 +
 +static PENDING: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
@@ -355,7 +393,7 @@ index 0000000..c042a71
 +/// Opens the picker. Saving writes `file` to where the listener chooses; opening ignores it.
 +/// False when this build has no picker.
 +pub fn begin(job: Job, name: &str, file: &Path) -> bool {
-+    let mode = if job == Job::SaveBackup { "save" } else { "open" };
++    let mode = if job == Job::RestoreBackup { "open" } else { "save" };
 +    let started = crate::media::start_picker(mode, name, &file.to_string_lossy());
 +    if started {
 +        *PENDING.lock().unwrap() = Some(job);
@@ -1312,10 +1350,10 @@ index 0000000..8a4ead2
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
-index 0000000..980fa9b
+index 0000000..0d29c3c
 --- /dev/null
 +++ b/src/android/media.rs
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,305 @@
 +//! Android media session: makes Seven a music app to the system, so playing in the
 +//! background shows the media card (notification shade, lock screen, the phone's dynamic
 +//! bar) with the title, artist, cover and the play / pause / previous / next buttons.
@@ -1502,6 +1540,13 @@ index 0000000..980fa9b
 +    .unwrap_or(false)
 +}
 +
++/// Opens the system page where the listener lets Seven write to shared storage ("All files
++/// access" on Android 11+, the storage permission prompt below that): `MediaBridge.askStorage`.
++/// False where it cannot.
++pub fn ask_storage() -> bool {
++    bridge(|env, b| env.call_method(b, "askStorage", "()Z", &[])?.z()).unwrap_or(false)
++}
++
 +/// The picker's answer, once it has one: empty when nothing was chosen.
 +pub fn picker_result() -> Option<String> {
 +    bridge(|env, b| {
@@ -1666,30 +1711,114 @@ index 0000000..2bb3a33
 +
 +pub fn child_main(_profile_dir: PathBuf) {}
 diff --git a/src/downloads.rs b/src/downloads.rs
-index 7ad06c7..401377c 100644
+index 7ad06c7..97f9690 100644
 --- a/src/downloads.rs
 +++ b/src/downloads.rs
-@@ -49,6 +49,10 @@ pub fn default_folder() -> PathBuf {
+@@ -43,12 +43,18 @@ struct State {
+ static STATE: LazyLock<RwLock<State>> =
+     LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder() }));
+ 
+-/// Music\Seven Music.
++/// Music\Seven Music (Android: Download/Seven Music, where the Files app shows it).
+ pub fn default_folder() -> PathBuf {
+     music_dir().join("Seven Music")
  }
  
  fn music_dir() -> PathBuf {
-+    // Android has no user folders for the `directories` crate: keep downloads in the app's own folder.
++    // Android has no user folders for the `directories` crate: the public Download folder, so the
++    // songs are reachable from the Files app (writing there needs the storage access that
++    // `writable` checks for).
 +    #[cfg(target_os = "android")]
-+    return crate::data_dir().join("Music");
++    return PathBuf::from("/storage/emulated/0/Download");
 +    #[cfg(not(target_os = "android"))]
      directories::UserDirs::new()
          .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
          .unwrap_or_else(|| PathBuf::from("."))
-@@ -125,7 +129,7 @@ pub fn set_folder(folder: PathBuf) {
+@@ -121,20 +127,47 @@ pub fn set_folder(folder: PathBuf) {
+     STATE.write().unwrap().folder = folder;
+ }
+ 
++/// Whether songs can be written into the downloads folder right now (the folder can be made and
++/// a file put in it). On Android this is false until the listener allows file access.
++pub fn writable() -> bool {
++    let dir = folder();
++    if std::fs::create_dir_all(&dir).is_err() {
++        return false;
++    }
++    let probe = dir.join(".seven-write-test");
++    let ok = std::fs::write(&probe, b"").is_ok();
++    let _ = std::fs::remove_file(&probe);
++    ok
++}
++
+ /// Ask for a new folder (the system picker, on its own thread).
  pub fn pick_folder(ctx: &egui::Context) {
      let ctx = ctx.clone();
      std::thread::spawn(move || {
 -        if let Some(dir) = rfd::FileDialog::new().set_title("Download folder").set_directory(folder()).pick_folder() {
 +        if let Some(dir) = crate::filedialog::FileDialog::new().set_title("Download folder").set_directory(folder()).pick_folder() {
              set_folder(dir);
++            // A folder on shared storage can need the file access the listener has not given yet:
++            // open the page for it now, so the first download does not fail.
++            #[cfg(target_os = "android")]
++            {
++                if !writable() {
++                    crate::media::ask_storage();
++                }
++            }
              ctx.request_repaint();
          }
-@@ -497,8 +501,29 @@ pub fn scan_device(ctx: &egui::Context) {
+     });
+ }
+ 
++/// Whether this build can show the downloads folder in a file manager. Android keeps the
++/// songs in the app's own storage, which no other app (the Files app included) can browse.
++pub const CAN_OPEN_FOLDER: bool = cfg!(not(target_os = "android"));
++
+ pub fn open_folder() {
+     let dir = folder();
+     let _ = std::fs::create_dir_all(&dir);
++    #[cfg(target_os = "android")]
++    return;
+     #[cfg(windows)]
+     let _ = std::process::Command::new("explorer").arg(dir).spawn();
+     #[cfg(target_os = "macos")]
+@@ -145,6 +178,11 @@ pub fn open_folder() {
+ 
+ /// Open the song's folder in Explorer with the file selected.
+ pub fn show_file(path: &Path) {
++    #[cfg(target_os = "android")]
++    {
++        let _ = path;
++        return;
++    }
+     #[cfg(windows)]
+     {
+         use std::os::windows::process::CommandExt;
+@@ -170,6 +208,22 @@ pub fn show_file(path: &Path) {
+     }
+ }
+ 
++/// Delete the song's file from this device and forget it. False when it had no file.
++pub fn remove(video_id: &str) -> bool {
++    let mut st = STATE.write().unwrap();
++    let Some(entry) = st.index.remove(video_id) else { return false };
++    let removed = !entry.path.exists() || std::fs::remove_file(&entry.path).is_ok();
++    if !removed {
++        // Still there (read-only, say): keep it listed rather than let the next scan re-add it unseen.
++        st.index.insert(video_id.to_owned(), entry);
++        return false;
++    }
++    if let Ok(json) = serde_json::to_vec(&st.index) {
++        let _ = std::fs::write(&st.file, json);
++    }
++    true
++}
++
+ /// The song's file, if it's downloaded and still there.
+ pub fn path(video_id: &str) -> Option<PathBuf> {
+     STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).filter(|p| p.is_file())
+@@ -497,8 +551,29 @@ pub fn scan_device(ctx: &egui::Context) {
      }
      let ctx = ctx.clone();
      std::thread::spawn(move || {
@@ -1719,7 +1848,7 @@ index 7ad06c7..401377c 100644
          rebuild_local();
          LOCAL_LOADED.store(true, Relaxed);
          SCANNED.store(true, Relaxed);
-@@ -519,12 +544,14 @@ struct Tags {
+@@ -519,12 +594,14 @@ struct Tags {
      artist: Option<String>,
      album: Option<String>,
      duration_ms: u64,
@@ -1735,7 +1864,7 @@ index 7ad06c7..401377c 100644
      use symphonia::core::probe::Hint;
  
      let mut out = Tags::default();
-@@ -535,6 +562,7 @@ fn read_tags(path: &Path) -> Tags {
+@@ -535,6 +612,7 @@ fn read_tags(path: &Path) -> Tags {
              out.artist = tag.artist().map(str::to_owned);
              out.album = tag.album().map(str::to_owned);
              out.duration_ms = tag.duration().as_millis() as u64;
@@ -1743,7 +1872,7 @@ index 7ad06c7..401377c 100644
          }
          return out;
      }
-@@ -559,14 +587,25 @@ fn read_tags(path: &Path) -> Tags {
+@@ -559,14 +637,25 @@ fn read_tags(path: &Path) -> Tags {
              }
          }
      };
@@ -1769,7 +1898,7 @@ index 7ad06c7..401377c 100644
      if let Some(track) = probed.format.default_track() {
          let p = &track.codec_params;
          if let (Some(frames), Some(rate)) = (p.n_frames, p.sample_rate)
-@@ -578,6 +617,80 @@ fn read_tags(path: &Path) -> Tags {
+@@ -578,6 +667,80 @@ fn read_tags(path: &Path) -> Tags {
      out
  }
  
@@ -1850,7 +1979,7 @@ index 7ad06c7..401377c 100644
  fn scan_device_now() -> usize {
      use std::hash::{Hash, Hasher};
  
-@@ -586,6 +699,11 @@ fn scan_device_now() -> usize {
+@@ -586,6 +749,11 @@ fn scan_device_now() -> usize {
          roots.extend(u.audio_dir().map(Path::to_path_buf));
          roots.extend(u.download_dir().map(Path::to_path_buf));
      }
@@ -1862,7 +1991,7 @@ index 7ad06c7..401377c 100644
      roots.push(folder());
      roots.sort();
      roots.dedup();
-@@ -625,13 +743,22 @@ fn scan_device_now() -> usize {
+@@ -625,13 +793,22 @@ fn scan_device_now() -> usize {
              let mut hasher = std::collections::hash_map::DefaultHasher::new();
              path.to_string_lossy().hash(&mut hasher);
              let id = format!("local:{:016x}", hasher.finish());
@@ -1886,6 +2015,20 @@ index 7ad06c7..401377c 100644
                  track_nr: None,
                  plays: None,
                  music_video: false,
+diff --git a/src/i18n.rs b/src/i18n.rs
+index 5e79370..d03d0b8 100644
+--- a/src/i18n.rs
++++ b/src/i18n.rs
+@@ -214,6 +214,9 @@ const TABLE: &[(&str, &str)] = &[
+     ("Share", "Bagikan"),
+     ("Download", "Unduh"),
+     ("Show in folder", "Tampilkan di folder"),
++    ("Save a copy", "Simpan salinan"),
++    ("Saved a copy", "Salinan tersimpan"),
++    ("Delete from device", "Hapus dari perangkat"),
+     ("Remove like", "Batal suka"),
+     ("Remove from playlist", "Hapus dari playlist"),
+     ("Remove from library", "Hapus dari pustaka"),
 diff --git a/src/images.rs b/src/images.rs
 index 0ed4bb7..f200489 100644
 --- a/src/images.rs
@@ -2125,8 +2268,60 @@ index 06f1549..785d4a2 100644
              if let Some(files) = files {
                  *slot.lock().unwrap() = Some(files);
                  ctx.request_repaint();
+diff --git a/src/ui/actions.rs b/src/ui/actions.rs
+index c18526c..7333e10 100644
+--- a/src/ui/actions.rs
++++ b/src/ui/actions.rs
+@@ -273,12 +273,47 @@ impl App {
+                 self.dialog = Some(Dialog::AppleAlbumAbout { id, title, artist, description: None });
+             }
+             Action::Download(track) => {
++                // Android: the folder needs file access the listener may not have given yet.
++                #[cfg(target_os = "android")]
++                {
++                    if !crate::downloads::writable() {
++                        crate::media::ask_storage();
++                        self.toast("Allow access to files, then download again");
++                        return;
++                    }
++                }
+                 self.toast(format!("Downloading \u{201c}{}\u{201d}", track.title));
+                 // The song version playing for a music video: that video plays the file too.
+                 let for_video = if self.playing_as().is_some_and(|s| s.id == track.id) { self.current_id().map(str::to_owned) } else { None };
+                 self.backend.request(Req::Download { track, for_video });
+             }
++            Action::DeleteDownload(track) => {
++                if crate::downloads::remove(&track.id) {
++                    self.selection.clear();
++                    self.toast(format!("Deleted \u{201c}{}\u{201d} from this device", track.title));
++                } else {
++                    self.toast("Couldn't delete that file. Try again.");
++                }
++            }
++            Action::SaveCopy(track) => {
++                let Some(path) = crate::downloads::path(&track.id) else {
++                    self.toast("That file is no longer on this device.");
++                    return;
++                };
++                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("song").to_owned();
++                if !crate::filedialog::begin(crate::filedialog::Job::SaveSong, &name, &path) {
++                    self.toast("Couldn't save a copy. Try again.");
++                }
++            }
+             Action::DownloadBatch(tracks) => {
++                #[cfg(target_os = "android")]
++                {
++                    if !crate::downloads::writable() {
++                        crate::media::ask_storage();
++                        self.toast("Allow access to files, then download again");
++                        return;
++                    }
++                }
+                 let count = tracks.len();
+                 self.toast(format!("Queued {count} songs to download..."));
+                 for track in tracks {
 diff --git a/src/ui/fx.rs b/src/ui/fx.rs
-index e697840..b643210 100644
+index e697840..608d20d 100644
 --- a/src/ui/fx.rs
 +++ b/src/ui/fx.rs
 @@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
@@ -2138,7 +2333,42 @@ index e697840..b643210 100644
          let Ok(img) = image::open(&file) else { return };
          let side = img.width().min(img.height());
          if side == 0 {
-@@ -569,7 +569,8 @@ const FADE: f32 = 0.82;
+@@ -548,16 +548,29 @@ pub fn discord_mark(p: &egui::Painter, c: Pos2, width: f32, ink: Color32) {
+ // ------------------------------------------------------------------ pinned heads
+ 
+ /// Home's thick fade: nearly solid from the window's top left corner, gone 84 points down.
++///
++/// Android: it runs over the WHOLE window, status bar and the stretch beside the page too.
++/// `content_rect` is shrunk by the system bars and a plain layer painter is clipped to it, so
++/// the fade used to stop short at the status bar's lower edge (the cover showed raw above that
++/// line) and at the page's right margin, portrait and landscape alike.
+ fn home_fade(ui: &Ui, inner: Rect, ground: Color32, strength: f32) {
+     if strength <= 0.01 {
+         return;
+     }
+-    let screen = ui.ctx().content_rect();
+-    // A layer painter: the page's own is clipped to the panel's margins, which cut the fade.
+-    let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(Rect::from_min_max(screen.min, pos2(inner.right(), screen.bottom())));
++    let ctx = ui.ctx();
++    let screen = ctx.content_rect();
+     let solid = theme::with_alpha(ground, strength);
+-    painter.rect_filled(Rect::from_min_max(screen.min, pos2(inner.right(), inner.top())), 0.0, solid);
+-    let r = Rect::from_min_max(pos2(screen.left(), inner.top()), pos2(inner.right(), inner.top() + 84.0));
++    let (painter, left, top, right) = if cfg!(target_os = "android") {
++        let window = crate::layout::bleed(ctx, screen);
++        (crate::layout::window_painter(ctx, ui.layer_id()), window.left(), window.top(), window.right())
++    } else {
++        // A layer painter: the page's own is clipped to the panel's margins, which cut the fade.
++        (ctx.layer_painter(ui.layer_id()).with_clip_rect(Rect::from_min_max(screen.min, pos2(inner.right(), screen.bottom()))), screen.left(), screen.top(), inner.right())
++    };
++    if inner.top() > top + 0.5 {
++        painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(right, inner.top())), 0.0, solid);
++    }
++    let r = Rect::from_min_max(pos2(left, inner.top()), pos2(right, inner.top() + 84.0));
+     shell::vgradient(&painter, r, solid, Color32::TRANSPARENT);
+ }
+ 
+@@ -569,7 +582,8 @@ const FADE: f32 = 0.82;
  /// head up there (Search, Settings) pass false. Below the scroll's top it dies away on an
  /// S curve, so it has no line where it starts or ends.
  pub fn top_fade(ui: &Ui, inner: Rect, ground: Color32, strength: f32, depth: f32, up: bool) {
@@ -2148,7 +2378,7 @@ index e697840..b643210 100644
          return;
      }
      let screen = ui.ctx().content_rect();
-@@ -620,16 +621,31 @@ pub fn pinned_head(app: &App, ui: &mut Ui, page: &Page, inner: Rect, scroll_y: f
+@@ -620,16 +634,31 @@ pub fn pinned_head(app: &App, ui: &mut Ui, page: &Page, inner: Rect, scroll_y: f
                  // Climbs with the page until the line is level with the pinned name, then stays.
                  let size = 34.0 - 4.0 * m;
                  let y = top.max(inner.top() + 13.0) + (34.0 - size) * 0.5 - 5.0 * m;
@@ -2181,7 +2411,7 @@ index e697840..b643210 100644
  /// The listener's portrait at the top right of every page; a tap opens Settings, where
  /// the name and photo are changed.
  pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
-@@ -649,6 +665,65 @@ pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
+@@ -649,6 +678,65 @@ pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
      }
  }
  
@@ -2247,20 +2477,44 @@ index e697840..b643210 100644
  /// Dark to light and back as a soft dissolve: for a moment a sheet of the old mode's
  /// colour lies over the window and thins out, instead of the colours cutting over.
  pub fn mode_fade(ctx: &Context, light: bool) {
+@@ -663,7 +751,9 @@ pub fn mode_fade(ctx: &Context, light: bool) {
+     if t < 1.0 {
+         let k = 1.0 - theme::ease_in_out(t.max(0.0));
+         let layer = egui::LayerId::new(egui::Order::Foreground, Id::new("mode-fade-layer"));
+-        ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::with_alpha(theme::base(!light), 0.92 * k));
++        // The whole window, behind the status and navigation bars too (`content_rect` stops at them).
++        let window = crate::layout::bleed(ctx, ctx.content_rect());
++        crate::layout::window_painter(ctx, layer).rect_filled(window, 0.0, theme::with_alpha(theme::base(!light), 0.92 * k));
+         ctx.request_repaint();
+     }
+ }
 diff --git a/src/ui/hero.rs b/src/ui/hero.rs
-index 36582a0..767d189 100644
+index 36582a0..f42c61b 100644
 --- a/src/ui/hero.rs
 +++ b/src/ui/hero.rs
-@@ -520,7 +520,7 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
-         let wash_top = (greet.top() - 18.0).min(screen.top());
+@@ -517,10 +517,18 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
+         ctx.data_mut(|d| d.insert_temp(tkey, target));
+         let tint = fx::glide(&ctx, "home-tint", target, 1.1);
+         let wash_top_c = theme::lerp_color(ground, tint, 0.32);
+-        let wash_top = (greet.top() - 18.0).min(screen.top());
++        // Android: the wash covers the whole window (behind the status bar, the notch strip and
++        // the page's right margin), so it has no edge at the bars' lower line or at the margin.
++        let (wl, wt, wr) = if cfg!(target_os = "android") {
++            let window = crate::layout::bleed(&ctx, screen);
++            (window.left(), window.top(), window.right())
++        } else {
++            (screen.left(), screen.top(), ui.clip_rect().right())
++        };
++        let wash_top = (greet.top() - 18.0).min(wt);
          let wash_bottom = card.bottom() + 170.0;
-         let wash = Rect::from_min_max(pos2(screen.left(), wash_top), pos2(ui.clip_rect().right().max(screen.left() + 1.0), wash_bottom));
+-        let wash = Rect::from_min_max(pos2(screen.left(), wash_top), pos2(ui.clip_rect().right().max(screen.left() + 1.0), wash_bottom));
 -        let mut wp = ctx.layer_painter(ui.layer_id()).with_clip_rect(wash);
++        let wash = Rect::from_min_max(pos2(wl, wash_top), pos2(wr.max(wl + 1.0), wash_bottom));
 +        let mut wp = crate::layout::window_painter(&ctx, ui.layer_id()).with_clip_rect(wash);
          wp.set_opacity(ui.opacity());
          shell::vgradient(&wp, wash, wash_top_c, ground);
          // What the card has to end on at its foot: the wash's colour there.
-@@ -658,6 +658,259 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -658,6 +666,259 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
      }
  }
  
@@ -2520,7 +2774,7 @@ index 36582a0..767d189 100644
  /// Whom Home greets: the name set in Settings, else the first word of the signed-in
  /// account's name, else nobody.
  fn who(app: &App) -> String {
-@@ -696,22 +949,26 @@ fn recent_tracks(app: &App) -> Vec<Track> {
+@@ -696,22 +957,26 @@ fn recent_tracks(app: &App) -> Vec<Track> {
  /// A row of small cards under the carousel: the songs played last, one tap to play. They
  /// arrive one after another, each rising a little as it fades in.
  pub fn jump_back_in(app: &mut App, ui: &mut Ui, now: f64) {
@@ -2556,7 +2810,7 @@ index 36582a0..767d189 100644
      let age = if app.page_changed < 0.0 { 0.0 } else { (now - app.page_changed) as f32 };
      let playing = app.playing_id().map(str::to_owned);
      let accent = app.accent_color();
-@@ -720,9 +977,9 @@ pub fn jump_back_in(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -720,9 +985,9 @@ pub fn jump_back_in(app: &mut App, ui: &mut Ui, now: f64) {
          let (r, c) = (i / cols, i % cols);
          // A card glides to its new place when the list moves (the song just played comes to
          // the front) instead of snapping there; one that has just appeared starts in place.
@@ -2568,7 +2822,7 @@ index 36582a0..767d189 100644
          if !ui.is_rect_visible(slot) {
              continue;
          }
-@@ -744,7 +1001,10 @@ pub fn jump_back_in(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -744,7 +1009,10 @@ pub fn jump_back_in(app: &mut App, ui: &mut Ui, now: f64) {
          // a lean toward a held pointer and a light under the pointer. The cover and the text
          // follow the plate. Default and No outline keep the plain wash and hover line.
          let rect = if widgets::specular_on() { widgets::pull(&ctx, &resp, rect) } else { rect };
@@ -2580,7 +2834,7 @@ index 36582a0..767d189 100644
              widgets::glass_plate(cu.painter(), rect, 16.0, theme::glass(0.07 + 0.06 * hv), 1.0);
          } else {
              cu.painter().rect_filled(rect, 16.0, theme::glass(0.07 + 0.06 * hv));
-@@ -752,12 +1012,13 @@ pub fn jump_back_in(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -752,12 +1020,13 @@ pub fn jump_back_in(app: &mut App, ui: &mut Ui, now: f64) {
                  cu.painter().rect_stroke(rect, 16.0, egui::Stroke::new(1.0, Color32::from_white_alpha((24.0 * hv) as u8)), egui::StrokeKind::Inside);
              }
          }
@@ -2662,20 +2916,30 @@ index 887696d..915883e 100644
                  if resp.clicked() && f.lyrics.sync != Sync::None {
                      seek = Some(f.lyrics.lines[li].start as f64 / 1000.0);
 diff --git a/src/ui/lyrics_share.rs b/src/ui/lyrics_share.rs
-index 480a592..ca898a1 100644
+index 480a592..667d050 100644
 --- a/src/ui/lyrics_share.rs
 +++ b/src/ui/lyrics_share.rs
-@@ -347,7 +347,7 @@ impl LyricsShare {
+@@ -347,12 +347,13 @@ impl LyricsShare {
          self.work = Some(Work::Save(rx));
          self.message = None;
          std::thread::spawn(move || {
 -            let path = rfd::FileDialog::new().set_title("Save lyrics card").add_filter("PNG image", &["png"]).set_file_name("Seven lyrics.png").save_file();
-+            let path = crate::filedialog::FileDialog::new().set_title("Save lyrics card").add_filter("PNG image", &["png"]).set_file_name("Seven lyrics.png").save_file();
-             let result = match path {
-                 None => Ok(None),
-                 Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
+-            let result = match path {
+-                None => Ok(None),
+-                Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
+-                Some(path) => save_png(&path, &image).map(|()| Some(path)).map_err(|e| format!("Could not save PNG: {e}")),
++            // Written first, then handed to Android's picker, which copies it where the listener chooses.
++            let stage = crate::data_dir().join("Seven lyrics.png");
++            let result = match save_png(&stage, &image) {
++                Err(e) => Err(format!("Could not save PNG: {e}")),
++                Ok(()) => Ok(crate::filedialog::save_copy("Seven lyrics.png", &stage).then(|| PathBuf::from("Seven lyrics.png"))),
+             };
++            let _ = fs::remove_file(&stage);
+             let _ = tx.send(result);
+             wake.request_repaint();
+         });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f5..9d90090 100644
+index 82ee8f5..303355e 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -2687,7 +2951,18 @@ index 82ee8f5..9d90090 100644
  
  use crate::audio::{AudioEvent, AudioHandle};
  use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
-@@ -1504,11 +1504,8 @@ impl App {
+@@ -231,6 +231,10 @@ pub enum Action {
+     RemoveFromPlaylist { playlist: String, items: Vec<(String, String)> },
+     Download(Track),
+     DownloadBatch(Vec<Track>),
++    /// Delete a downloaded song's file from this device.
++    DeleteDownload(Track),
++    /// Save a copy of a downloaded song to a place the listener picks.
++    SaveCopy(Track),
+     NewPlaylist(Vec<Track>),
+     EditPlaylist,
+     /// The open playlist's collaboration settings.
+@@ -1504,11 +1508,8 @@ impl App {
              help_open: false,
              // First launch of a newer version than last time: show what changed.
              // YTM_WHATS_NEW=1 shows the card for this version regardless.
@@ -2701,7 +2976,7 @@ index 82ee8f5..9d90090 100644
              restart_for_update: false,
              proxy_saved: crate::proxy::active().clone(),
              proxy_mode: crate::proxy::active().clone(),
-@@ -1697,8 +1694,9 @@ impl App {
+@@ -1697,8 +1698,9 @@ impl App {
              lyrics_extras: None,
              lyrics_share: None,
              extras_asked: None,
@@ -2713,7 +2988,7 @@ index 82ee8f5..9d90090 100644
              lyric_prefs: lyric_prefs::Prefs::load(&get),
              lyric_view: Default::default(),
              sidebar_lyric_view: Default::default(),
-@@ -1826,6 +1824,24 @@ impl App {
+@@ -1826,6 +1828,24 @@ impl App {
          self.page_loaded();
      }
  
@@ -2738,7 +3013,7 @@ index 82ee8f5..9d90090 100644
      fn nav_back(&mut self) {
          if self.np_open {
              self.np_open = false;
-@@ -2306,7 +2322,14 @@ impl App {
+@@ -2306,7 +2326,14 @@ impl App {
      /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
      /// edge on, and a little more for its shadow.
      fn bar_height(&self) -> f32 {
@@ -2754,7 +3029,7 @@ index 82ee8f5..9d90090 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2411,14 @@ impl App {
+@@ -2388,8 +2415,14 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -2769,7 +3044,7 @@ index 82ee8f5..9d90090 100644
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2590,11 @@ impl eframe::App for App {
+@@ -2561,8 +2594,11 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -2781,7 +3056,16 @@ index 82ee8f5..9d90090 100644
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2601,6 +2633,9 @@ impl eframe::App for App {
+@@ -2572,7 +2608,7 @@ impl eframe::App for App {
+         self.sync_look();
+         let look = self.look();
+         // Now playing is dark; once it's most of the way up, so is the player bar under it.
+-        let np = theme::anim_bool(&ctx, "np-open", self.np_open && self.current().is_some(), 0.42);
++        let np = nowplaying::progress(&ctx, self.np_open && self.current().is_some());
+         // The picture belongs to the player: it ends when the player goes down, and the
+         // decoder stops with it rather than running a clip nothing is showing. What it
+         // returns to is the setting, so the V key is a hand on the same light.
+@@ -2601,6 +2637,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -2791,7 +3075,7 @@ index 82ee8f5..9d90090 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2649,9 @@ impl eframe::App for App {
+@@ -2614,7 +2653,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -2802,7 +3086,7 @@ index 82ee8f5..9d90090 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2663,7 @@ impl eframe::App for App {
+@@ -2626,7 +2667,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -2811,7 +3095,7 @@ index 82ee8f5..9d90090 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2674,7 @@ impl eframe::App for App {
+@@ -2637,7 +2678,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -2820,7 +3104,7 @@ index 82ee8f5..9d90090 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2693,13 @@ impl eframe::App for App {
+@@ -2656,6 +2697,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -2834,7 +3118,7 @@ index 82ee8f5..9d90090 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2724,15 @@ impl eframe::App for App {
+@@ -2680,13 +2728,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -2854,7 +3138,7 @@ index 82ee8f5..9d90090 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2743,7 @@ impl eframe::App for App {
+@@ -2697,6 +2747,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -2862,7 +3146,7 @@ index 82ee8f5..9d90090 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2758,11 @@ impl eframe::App for App {
+@@ -2711,7 +2762,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -2875,7 +3159,7 @@ index 82ee8f5..9d90090 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2815,20 @@ impl eframe::App for App {
+@@ -2764,6 +2819,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -2897,10 +3181,79 @@ index 82ee8f5..9d90090 100644
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index a21bc7b..9b8ece3 100644
+index a21bc7b..898b630 100644
 --- a/src/ui/nowplaying.rs
 +++ b/src/ui/nowplaying.rs
-@@ -66,6 +66,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -52,12 +52,67 @@ pub(super) fn lyrics_shown(app: &App, ctx: &egui::Context) -> bool {
+     app.np_open && view(app, ctx) == NpTab::Lyrics
+ }
+ 
++/// Where a finger dragging the player down has taken it: the share of the window's height
++/// it has gone down (present only while the finger is on it).
++pub(super) fn drag_id() -> egui::Id {
++    egui::Id::new("np-drag-down")
++}
++
++/// How far up now playing stands, 0 (away) to 1 (fully up). It slides by itself when opened
++/// or closed, follows a finger that drags it down, and from where the finger let go it
++/// either goes on down (closed) or springs back up.
++pub(super) fn progress(ctx: &egui::Context, open: bool) -> f32 {
++    let base = theme::anim_bool(ctx, "np-open", open, 0.42);
++    let keep_id = egui::Id::new("np-drag-keep");
++    // (frame it was last moved on, the share of the way up the finger left it at)
++    let (pass, mut keep): (u64, f32) = ctx.data(|d| d.get_temp(keep_id)).unwrap_or((u64::MAX, 1.0));
++    let this_pass = ctx.cumulative_pass_nr();
++    if pass != this_pass {
++        if let Some(down) = ctx.data(|d| d.get_temp::<f32>(drag_id())).filter(|_| open) {
++            keep = (1.0 - down).clamp(0.0, 1.0);
++        } else if open && keep < 0.999 {
++            // Let go without closing: back up.
++            let dt = ctx.input(|i| i.stable_dt).min(0.05);
++            keep += (1.0 - keep) * (1.0 - (-dt * 14.0).exp());
++            if keep > 0.999 {
++                keep = 1.0;
++            }
++            ctx.request_repaint();
++        } else if base <= 0.001 {
++            keep = 1.0;
++        }
++        ctx.data_mut(|d| d.insert_temp(keep_id, (this_pass, keep)));
++    }
++    base * keep
++}
++
++/// Radius of the player's top corners while it is pulled down (or sliding in or out), in points.
++/// Kept modest on purpose: a gentle round, not a pill. Raise or lower to taste.
++const PULL_RADIUS: f32 = 20.0;
++
++/// Rounds the player's top left and right corners while it is not fully up, and squares them
++/// again as it settles at the top of the window (the radius grows over the first ~2.5% of the
++/// way down, so a small pull already shows it). The backdrop is drawn by several different
++/// routes (shader, gradient mesh, cover, flat fill) that cannot all be clipped to a rounded
++/// shape, so instead a ring of the page's ground colour is drawn OUTSIDE a rounded outline of
++/// the player's rect: clipped to that rect, only the four-sided corner pieces are left, with an
++/// anti-aliased curve. `painter` must be clipped to `bg`.
++fn round_top(painter: &egui::Painter, bg: Rect, ground: Color32, t: f32) {
++    let r = (PULL_RADIUS * ((1.0 - t) * 40.0).clamp(0.0, 1.0)).round();
++    if r < 1.0 {
++        return;
++    }
++    let cr = egui::CornerRadius { nw: r as u8, ne: r as u8, sw: 0, se: 0 };
++    // The corner piece reaches (sqrt(2) - 1) * r from the curve, so the ring is wider than that.
++    painter.rect_stroke(bg, cr, egui::Stroke::new(r * 0.6 + 2.0, ground), egui::StrokeKind::Outside);
++}
++
+ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+     use crate::preset::BgMode;
+     if !app.np_open {
+         app.clock_mode = false;
+     }
+-    let t = theme::anim_bool(ctx, "np-open", app.np_open && app.current().is_some(), 0.42);
++    let t = progress(ctx, app.np_open && app.current().is_some());
+     if t <= 0.001 {
+         return;
+     }
+@@ -66,6 +121,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
      // under it belongs to the pages it covers.
      let full = screen;
      let rect = full.translate(vec2(0.0, full.height() * (1.0 - t)));
@@ -2909,7 +3262,7 @@ index a21bc7b..9b8ece3 100644
      if app.video_on && !app.clock_mode {
          picture(app, ctx, rect);
      }
-@@ -87,26 +89,26 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -87,26 +144,27 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
              if !app.fullscreen {
                  super::titlebar::drag_area(ui, Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT)), "now-playing");
              }
@@ -2919,6 +3272,7 @@ index a21bc7b..9b8ece3 100644
              if app.clock_mode {
 -                painter.rect_filled(rect, 0.0, Color32::BLACK);
 +                painter.rect_filled(bg, 0.0, Color32::BLACK);
++                round_top(&painter, bg, super::shell::page_ground(app), t);
                  let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                  clock_body(app, &mut child, now);
                  return;
@@ -2942,7 +3296,7 @@ index a21bc7b..9b8ece3 100644
                      let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                      child.set_clip_rect(area);
                      widgets::paint_cover_fill(&child, area, &track.thumbs, Color32::from_gray((b.np_dim.clamp(0.0, 1.0) * 255.0) as u8));
-@@ -115,12 +117,12 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -115,12 +173,12 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                          super::shell::hgradient(&painter, fade, Color32::TRANSPARENT, solid);
                      }
                  }
@@ -2958,7 +3312,7 @@ index a21bc7b..9b8ece3 100644
                      Params {
                          time: app.bg_time as f32,
                          blend,
-@@ -135,19 +137,19 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -135,19 +193,20 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                  // fill here would hide the theme the window is already showing.
                  let solid = if app.fullscreen { theme::with_alpha(look.solid(), 0.55) } else { look.solid() };
                  if let Some(g) = &grid {
@@ -2980,10 +3334,11 @@ index a21bc7b..9b8ece3 100644
              let k = b.scrim / 0.3;
 -            super::shell::vgradient(ui.painter(), rect, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
 +            super::shell::vgradient(&painter, bg, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
++            round_top(&painter, bg, super::shell::page_ground(app), t);
              let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(32.0, 20.0))));
              body(app, &mut child, now, picture.is_some());
          });
-@@ -336,6 +338,8 @@ fn fill_part(ui: &Ui, rect: Rect, whole: Rect, clip: &widgets::MotionSprite, tin
+@@ -336,6 +395,8 @@ fn fill_part(ui: &Ui, rect: Rect, whole: Rect, clip: &widgets::MotionSprite, tin
  /// like that pane it runs the window's full height rather than starting under the header.
  const VIDEO_PANEL_W: f32 = 420.0;
  
@@ -2992,7 +3347,7 @@ index a21bc7b..9b8ece3 100644
  /// The player's own body. `video` is whether the music video's picture is on screen: the
  /// layout is the video's while the clip is playing, and the player's own otherwise.
  fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
-@@ -349,6 +353,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
+@@ -349,6 +410,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
          None => track,
      };
      let heard = if hold.is_some() { track.clone() } else { app.playing_track().cloned().unwrap_or_else(|| track.clone()) };
@@ -3005,7 +3360,7 @@ index a21bc7b..9b8ece3 100644
      let look = app.look();
      let cs = &look.cover;
      let area = ui.max_rect();
-@@ -422,11 +432,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
+@@ -422,11 +489,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
              app.set_fullscreen(ui.ctx(), false);
          }
      }
@@ -3025,7 +3380,7 @@ index a21bc7b..9b8ece3 100644
      }
      let mut edge = vedge - super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0);
      if old && app.show_volume {
-@@ -1262,9 +1275,23 @@ fn split_explicit(title: &str) -> (String, bool) {
+@@ -1262,9 +1332,23 @@ fn split_explicit(title: &str) -> (String, bool) {
  /// Size of the artwork laid out in `col`: what is left once the sleeve's information,
  /// its bar and the transport underneath it have taken their room.
  fn art_side(cs: &crate::preset::CoverStyle, col: Rect, old: bool) -> f32 {
@@ -3052,7 +3407,7 @@ index a21bc7b..9b8ece3 100644
  }
  
  /// The sleeve: art, title and artists, the seek line with its two times, then the
-@@ -1329,9 +1356,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
+@@ -1329,9 +1413,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
      } else {
          Rect::from_center_size(pos2(0.5, 0.5), vec2(b / a, 1.0))
      };
@@ -3064,7 +3419,7 @@ index a21bc7b..9b8ece3 100644
          .with_clip_rect(screen)
          .add(egui::epaint::RectShape::filled(rect, 0.0, tint).with_texture(clip.id, uv));
  }
-@@ -1346,7 +1372,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1346,7 +1429,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      let cs = &look.cover;
      let old = app.old_player;
      let reserve = if old { 250.0 } else { 360.0 };
@@ -3075,7 +3430,7 @@ index a21bc7b..9b8ece3 100644
      let round = cs.shape != Shape::Rounded;
      let radius = if round { side / 2.0 } else { cs.radius.clamp(0.0, side / 2.0) };
      // Apple draws the sleeve smaller while the song is held: the layout stays put, only the
-@@ -1443,17 +1471,19 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1443,17 +1528,19 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
          }
      }
      // Title and artists: 17 semibold over 15 secondary, left-aligned to the art.
@@ -3101,7 +3456,7 @@ index a21bc7b..9b8ece3 100644
      let ctl = |old_dx: f32, new_dx: f32| if old { pos2(art.right() + old_dx, info_y + 14.0) } else { pos2(art.center().x + new_dx, btn_y) };
      // Apple keeps "(Explicit)" out of the name and wears it as a small colour-synced square
      // after the title instead.
-@@ -1490,7 +1520,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1490,7 +1577,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      }
      let line_w = text_w;
      let line_x = if old { x0 } else { art.center().x - widgets::galley(ui, &line, theme::semibold(15.0), theme::text_dim(), line_w).size().x / 2.0 };
@@ -3110,7 +3465,7 @@ index a21bc7b..9b8ece3 100644
      let line_over = widgets::galley(ui, &line, theme::semibold(15.0), theme::text_dim(), 4000.0).size().x > line_w + 1.0;
      let line_hover = line_over && ui.rect_contains_pointer(Rect::from_min_size(pos2(if old { x0 } else { art.center().x - line_w / 2.0 }, line_y - 2.0), vec2(line_w, 22.0)));
      // Too long for its room, the line scrolls under the pointer like the name above it.
-@@ -1612,15 +1642,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1612,15 +1699,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      // spread over the sleeve's own width — the outer pair a hair inside its edges, the
      // skips a little under a quarter of the side out from the play button.
      // The minimal player's play and skips share one size, the outer marks a touch larger than before.
@@ -3132,7 +3487,7 @@ index a21bc7b..9b8ece3 100644
      let ty = if old { (times_y + icons[2]).min(col.bottom() - 26.0 - icons[2] * 1.5) } else { ty_new };
      // Held for the handoff's first half: its last stretch is where the pointer is,
      // and seeking the queue's song from here would cut the mix.
-@@ -1672,7 +1705,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1672,7 +1762,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      if badge_w > 0.0 {
          let base_opacity = ui.opacity();
          ui.set_opacity(base_opacity * super::fx::calm(ui.ctx()));
@@ -3141,7 +3496,7 @@ index a21bc7b..9b8ece3 100644
          ui.set_opacity(base_opacity);
      }
      // While the two songs blend, its name sits there instead.
-@@ -1680,13 +1713,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1680,13 +1770,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      if mixed > 0.01 && badge_w == 0.0 {
          let accent = theme::with_alpha(app.accent_color(), mixed);
          let g = widgets::galley(ui, "Mixing", theme::semibold(10.5), accent, 80.0);
@@ -3157,7 +3512,7 @@ index a21bc7b..9b8ece3 100644
      // The marks are primary white, an off shuffle or repeat tertiary; a pressed button
      // shrinks to 90%, as the reference's does.
      let ink = |h: f32, base: f32, on: f32| theme::with_alpha(theme::lerp_color(theme::with_alpha(Color32::WHITE, base), Color32::WHITE, h), on);
-@@ -1764,13 +1797,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1764,13 +1854,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      }
      // Minimal: the volume stands under the transport, always in view.
      if !old && app.show_volume {
@@ -3173,7 +3528,7 @@ index a21bc7b..9b8ece3 100644
          let out = output_pill(app, ui, pos2(art.center().x, row_y));
          // The sleep timer's countdown waits beside it while one is running.
          sleep_pill(app, ui, pos2(out.right() + 8.0, row_y));
-@@ -2014,7 +2047,20 @@ fn decorations<'a>(
+@@ -2014,7 +2104,20 @@ fn decorations<'a>(
  }
  
  fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool, surface: karaoke::Surface) {
@@ -3197,10 +3552,10 @@ index a21bc7b..9b8ece3 100644
      let playing = if app.mix_hold().is_some() { app.audio.status.outgoing_playing() } else { app.playing() };
 diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
 new file mode 100644
-index 0000000..9ea670d
+index 0000000..14de7b0
 --- /dev/null
 +++ b/src/ui/nowplaying/phone.rs
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,496 @@
 +//! Android: the Now Playing sheet laid out like a phone music app.
 +//!
 +//! Upright: the artwork runs edge to edge from the top of the window and melts into the
@@ -3333,15 +3688,30 @@ index 0000000..9ea670d
 +        let zone = Rect::from_min_max(pos2(r.left(), bleed.top()), pos2(r.right(), zone_bottom.max(r.top() + 34.0)));
 +        let sw = ui.interact(zone, ui.scope_id().with("np-phone-swipe"), Sense::drag());
 +        let sid = egui::Id::new("np-phone-swipe-sum");
++        // The player goes down with the finger (`nowplaying::progress` reads this), and on
++        // letting go it closes if it was taken a good way down or thrown downwards.
++        let height = ctx.content_rect().height().max(1.0);
 +        if sw.drag_started() {
 +            ctx.data_mut(|d| d.insert_temp(sid, 0.0f32));
 +        }
 +        if sw.dragged() {
 +            let dy = sw.drag_delta().y;
-+            ctx.data_mut(|d| *d.get_temp_mut_or_default::<f32>(sid) += dy);
++            let sum = ctx.data_mut(|d| {
++                let sum = d.get_temp_mut_or_default::<f32>(sid);
++                *sum += dy;
++                *sum
++            });
++            ctx.data_mut(|d| d.insert_temp(super::drag_id(), (sum / height).clamp(0.0, 1.0)));
 +        }
-+        if sw.drag_stopped() && ctx.data(|d| d.get_temp::<f32>(sid)).unwrap_or(0.0) > 70.0 {
-+            app.np_open = false;
++        if sw.drag_stopped() {
++            let sum = ctx.data(|d| d.get_temp::<f32>(sid)).unwrap_or(0.0);
++            let speed = ctx.input(|i| i.pointer.velocity().y);
++            // A throw only counts with a little distance behind it, so a tap's jitter cannot close it.
++            if sum > height * 0.2 || (speed > 700.0 && sum > 24.0) {
++                app.np_open = false;
++            }
++            ctx.data_mut(|d| d.remove::<f32>(super::drag_id()));
++            ctx.request_repaint();
 +        }
 +        let handle = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0), vec2(40.0, 5.0));
 +        painter.rect_filled(handle, 2.5, Color32::from_white_alpha((170.0 * calm) as u8));
@@ -3859,7 +4229,7 @@ index 3592a62..04d5f79 100644
  
  fn keys(app: &App, ui: &mut Ui) -> Option<Step> {
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250f..4766211 100644
+index dc7250f..51c0d12 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -4211,7 +4581,39 @@ index dc7250f..4766211 100644
      }
  }
  
-@@ -2880,16 +2995,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2751,18 +2866,19 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+                 .color(theme::text_dim()),
+         );
+         ui.add_space(10.0);
+-        ui.horizontal(|ui| {
++        ui.horizontal_wrapped(|ui| {
+             if pill(ui, "Sync folder", None, false).clicked() {
+                 crate::downloads::sync_local_files();
+                 app.toast("Synced local music folder");
+             }
+-            if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
++            if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
+                 crate::downloads::open_folder();
+             }
+         });
+         return;
+     }
+-    ui.horizontal(|ui| {
++    // Wraps onto a second line on a narrow (portrait) screen instead of running off its edge.
++    ui.horizontal_wrapped(|ui| {
+         if pill(ui, "Play", Some(icon::PLAY), true).clicked() {
+             app.actions.push(Action::Play(songs.clone(), 0));
+         }
+@@ -2773,7 +2889,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+             crate::downloads::sync_local_files();
+             app.toast("Synced local music folder");
+         }
+-        if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
++        if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
+             crate::downloads::open_folder();
+         }
+     });
+@@ -2880,16 +2996,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -4234,7 +4636,7 @@ index dc7250f..4766211 100644
              ui.add_space(4.0);
              ui.label(RichText::new("Saved in app").font(theme::regular(21.0)).color(theme::text()));
              let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
-@@ -3053,7 +3169,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
+@@ -3053,7 +3170,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
      ("Window", "Tray, swipes and frame rate"),
      ("Diagnostics", "Logs to help find a bug"),
      ("Storage", "Cache and space used"),
@@ -4242,7 +4644,7 @@ index dc7250f..4766211 100644
      ("About Seven", "Credits and thanks"),
  ];
  
-@@ -3179,7 +3294,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
+@@ -3179,7 +3295,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
      settings_artists(app, ui); // Signature
      settings_window(app, ui); // Window, Diagnostics
      settings_storage(app, ui);
@@ -4250,7 +4652,7 @@ index dc7250f..4766211 100644
      settings_credits(app, ui);
  }
  
-@@ -3208,7 +3322,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
+@@ -3208,7 +3323,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
          "Signature" => settings_artists(app, ui),
          "Window" | "Diagnostics" => settings_window(app, ui),
          "Storage" => settings_storage(app, ui),
@@ -4258,7 +4660,7 @@ index dc7250f..4766211 100644
          "About Seven" => settings_credits(app, ui),
          _ => {}
      }
-@@ -3339,11 +3452,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3339,11 +3453,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              ui.add_space(14.0);
              // The few numbers.
              let gap = 10.0;
@@ -4278,7 +4680,7 @@ index dc7250f..4766211 100644
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  if style == 1 || style == 2 {
                      super::shell::specular_rim(ui.painter(), r, 14.0, style, 1.0);
-@@ -3465,10 +3583,35 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+@@ -3465,10 +3584,35 @@ fn settings_credits(app: &App, ui: &mut Ui) {
                      ],
                  ];
                  let gap = ui.spacing().item_spacing.x;
@@ -4314,7 +4716,7 @@ index dc7250f..4766211 100644
                      let total: f32 = links.iter().map(|(l, _)| pill_width(ui, l)).sum::<f32>() + gap * (links.len() as f32 - 1.0);
                      ui.horizontal(|ui| {
                          ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-@@ -4027,15 +4170,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
+@@ -4027,15 +4171,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
      });
  }
  
@@ -4342,7 +4744,7 @@ index dc7250f..4766211 100644
          Err(e) => {
              log::warn!("backup failed: {e:#}");
              app.toast(crate::i18n::t("Couldn't save the backup. Try again."));
-@@ -4043,11 +4195,38 @@ fn save_backup(app: &mut App) {
+@@ -4043,11 +4196,44 @@ fn save_backup(app: &mut App) {
      }
  }
  
@@ -4357,6 +4759,12 @@ index dc7250f..4766211 100644
 +            let _ = std::fs::remove_file(backup_stage(app));
 +            if file.is_some() {
 +                app.toast(crate::i18n::t("Backup saved"));
++            }
++        }
++        crate::filedialog::Job::SaveSong => {
++            // The song stays where it is; the copy went to the chosen place.
++            if file.is_some() {
++                app.toast(crate::i18n::t("Saved a copy"));
 +            }
 +        }
 +        crate::filedialog::Job::RestoreBackup => {
@@ -4385,7 +4793,7 @@ index dc7250f..4766211 100644
          Ok(b) => b,
          Err(e) => {
              log::warn!("restore: {e:#}");
-@@ -4056,8 +4235,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
+@@ -4056,8 +4242,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
          }
      };
      let ask = format!("{} {}\n\n{}", crate::i18n::t("Playlists in this backup:"), backup.playlists.len(), crate::i18n::t("Restore it and restart Seven?"));
@@ -4396,7 +4804,16 @@ index dc7250f..4766211 100644
          return;
      }
      match crate::backup::stage(app.backend.data_dir(), &backup) {
-@@ -4576,66 +4755,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4086,7 +4272,7 @@ fn settings_downloads(ui: &mut Ui) {
+                 crate::downloads::pick_folder(ui.ctx());
+             }
+             ui.add_space(6.0);
+-            if pill(ui, "Open", Some(icon::FOLDER_OPEN), false).clicked() {
++            if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open", Some(icon::FOLDER_OPEN), false).clicked() {
+                 crate::downloads::open_folder();
+             }
+         });
+@@ -4576,66 +4762,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -4463,7 +4880,7 @@ index dc7250f..4766211 100644
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -5197,7 +5316,6 @@ fn section_icon(title: &str) -> Option<char> {
+@@ -5197,7 +5323,6 @@ fn section_icon(title: &str) -> Option<char> {
          "Dynamic island" => icon::MUSIC,
          "Player appearance" => icon::DISC_3,
          "Window" => icon::MAXIMIZE_2,
@@ -4471,7 +4888,7 @@ index dc7250f..4766211 100644
          "Storage" => icon::FOLDER_OPEN,
          "Diagnostics" => icon::HISTORY,
          "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +5344,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +5351,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -4534,7 +4951,7 @@ index dc7250f..4766211 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +5403,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +5410,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -4563,7 +4980,7 @@ index 4c2a776..c6435ab 100644
          m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
          if !by_url && let Some(url) = art {
 diff --git a/src/ui/recap.rs b/src/ui/recap.rs
-index dd5e346..f417176 100644
+index dd5e346..0fa7bdd 100644
 --- a/src/ui/recap.rs
 +++ b/src/ui/recap.rs
 @@ -80,14 +80,18 @@ pub fn banner(app: &mut App, ui: &mut Ui) {
@@ -4590,15 +5007,26 @@ index dd5e346..f417176 100644
      dismiss |= widgets::pill(&mut right, crate::i18n::t("Dismiss"), Some(icon::X), false).clicked();
      view |= widgets::pill(&mut right, crate::i18n::t("View"), None, true).clicked();
      if view {
-@@ -223,7 +227,7 @@ fn write_png(shot: &egui::ColorImage, card: Rect, ppp: f32) {
+@@ -223,11 +227,14 @@ fn write_png(shot: &egui::ColorImage, card: Rect, ppp: f32) {
      let bytes: Vec<u8> = (y0..y1).flat_map(|y| shot.pixels[y * sw + x0..y * sw + x1].iter().flat_map(|p| [p.r(), p.g(), p.b(), 255])).collect();
      let Some(img) = image::RgbaImage::from_raw((x1 - x0) as u32, (y1 - y0) as u32, bytes) else { return };
      std::thread::spawn(move || {
 -        let path = rfd::FileDialog::new().set_title(crate::i18n::t("Save weekly recap")).add_filter("PNG image", &["png"]).set_file_name("Seven weekly recap.png").save_file();
-+        let path = crate::filedialog::FileDialog::new().set_title(crate::i18n::t("Save weekly recap")).add_filter("PNG image", &["png"]).set_file_name("Seven weekly recap.png").save_file();
-         if let Some(path) = path
-             && let Err(e) = img.save(path)
-         {
+-        if let Some(path) = path
+-            && let Err(e) = img.save(path)
+-        {
+-            eprintln!("recap: could not save the image: {e}");
++        // Written first, then handed to Android's picker, which copies it where the listener chooses.
++        let stage = crate::data_dir().join("Seven weekly recap.png");
++        match img.save(&stage) {
++            Ok(()) => {
++                crate::filedialog::save_copy("Seven weekly recap.png", &stage);
++            }
++            Err(e) => eprintln!("recap: could not save the image: {e}"),
+         }
++        let _ = std::fs::remove_file(&stage);
+     });
+ }
 diff --git a/src/ui/responses.rs b/src/ui/responses.rs
 index 74a85d6..d509484 100644
 --- a/src/ui/responses.rs
@@ -5611,7 +6039,7 @@ index 0af8bdc..5d6e190 100644
          carry = None;
      }
 diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
-index ff86531..8737ec2 100644
+index ff86531..64838ed 100644
 --- a/src/ui/widgets.rs
 +++ b/src/ui/widgets.rs
 @@ -226,17 +226,46 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill
@@ -5698,7 +6126,26 @@ index ff86531..8737ec2 100644
          }
          shown
      }
-@@ -1298,9 +1338,73 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
+@@ -1285,8 +1325,16 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
+     }
+     match crate::downloads::path(&t.id) {
+         Some(path) => {
+-            if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
+-                crate::downloads::show_file(&path);
++            if crate::downloads::CAN_OPEN_FOLDER {
++                if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
++                    crate::downloads::show_file(&path);
++                }
++            } else if menu_action(ui, Some(icon::FOLDER_OPEN), "Save a copy") {
++                // The songs live in the app's own storage, so they are copied out instead.
++                acts.push(Action::SaveCopy(t.clone()));
++            }
++            if menu_action(ui, Some(icon::TRASH_2), "Delete from device") {
++                acts.push(Action::DeleteDownload(t.clone()));
+             }
+         }
+         None => {
+@@ -1298,9 +1346,73 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
  }
  
  /// Soft drop shadow under a rounded rect (e.g. artwork).
@@ -5774,7 +6221,7 @@ index ff86531..8737ec2 100644
  }
  
  /// Colored ambient halo / drop shadow under artwork.
-@@ -1693,6 +1797,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
+@@ -1693,6 +1805,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
      next as f32 * step
  }
  
@@ -5852,7 +6299,7 @@ index ff86531..8737ec2 100644
  /// Horizontal scroller that animates between aligned pages of cards or song columns.
  pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
      let sid = egui::Id::unique(("hscroll", id));
-@@ -1718,7 +1893,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1718,7 +1901,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
          target = Some(t);
          ui.ctx().data_mut(|d| d.insert_temp(target_id, t));
      }
@@ -5868,7 +6315,7 @@ index ff86531..8737ec2 100644
      if let Some(t) = target {
          let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::SPEED);
          area = area.horizontal_scroll_offset(v);
-@@ -1726,8 +1909,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1726,8 +1917,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
              ui.ctx().data_mut(|d| d.remove::<f32>(target_id));
          }
      }
@@ -5877,420 +6324,3 @@ index ff86531..8737ec2 100644
      let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
          ui.set_min_width(content_width);
          add(ui)
-diff --git a/src/android/filedialog.rs b/src/android/filedialog.rs
-index c042a71..a9486db 100644
---- a/src/android/filedialog.rs
-+++ b/src/android/filedialog.rs
-@@ -50,6 +50,8 @@ impl FileDialog {
- pub enum Job {
-     SaveBackup,
-     RestoreBackup,
-+    /// A downloaded song, copied to a place the listener picks.
-+    SaveSong,
- }
- 
- static PENDING: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
-@@ -57,7 +59,7 @@ static PENDING: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
- /// Opens the picker. Saving writes `file` to where the listener chooses; opening ignores it.
- /// False when this build has no picker.
- pub fn begin(job: Job, name: &str, file: &Path) -> bool {
--    let mode = if job == Job::SaveBackup { "save" } else { "open" };
-+    let mode = if job == Job::RestoreBackup { "open" } else { "save" };
-     let started = crate::media::start_picker(mode, name, &file.to_string_lossy());
-     if started {
-         *PENDING.lock().unwrap() = Some(job);
-diff --git a/src/downloads.rs b/src/downloads.rs
-index 401377c..7c3199b 100644
---- a/src/downloads.rs
-+++ b/src/downloads.rs
-@@ -136,9 +136,15 @@ pub fn pick_folder(ctx: &egui::Context) {
-     });
- }
- 
-+/// Whether this build can show the downloads folder in a file manager. Android keeps the
-+/// songs in the app's own storage, which no other app (the Files app included) can browse.
-+pub const CAN_OPEN_FOLDER: bool = cfg!(not(target_os = "android"));
-+
- pub fn open_folder() {
-     let dir = folder();
-     let _ = std::fs::create_dir_all(&dir);
-+    #[cfg(target_os = "android")]
-+    return;
-     #[cfg(windows)]
-     let _ = std::process::Command::new("explorer").arg(dir).spawn();
-     #[cfg(target_os = "macos")]
-@@ -149,6 +155,11 @@ pub fn open_folder() {
- 
- /// Open the song's folder in Explorer with the file selected.
- pub fn show_file(path: &Path) {
-+    #[cfg(target_os = "android")]
-+    {
-+        let _ = path;
-+        return;
-+    }
-     #[cfg(windows)]
-     {
-         use std::os::windows::process::CommandExt;
-@@ -174,6 +185,22 @@ pub fn show_file(path: &Path) {
-     }
- }
- 
-+/// Delete the song's file from this device and forget it. False when it had no file.
-+pub fn remove(video_id: &str) -> bool {
-+    let mut st = STATE.write().unwrap();
-+    let Some(entry) = st.index.remove(video_id) else { return false };
-+    let removed = !entry.path.exists() || std::fs::remove_file(&entry.path).is_ok();
-+    if !removed {
-+        // Still there (read-only, say): keep it listed rather than let the next scan re-add it unseen.
-+        st.index.insert(video_id.to_owned(), entry);
-+        return false;
-+    }
-+    if let Ok(json) = serde_json::to_vec(&st.index) {
-+        let _ = std::fs::write(&st.file, json);
-+    }
-+    true
-+}
-+
- /// The song's file, if it's downloaded and still there.
- pub fn path(video_id: &str) -> Option<PathBuf> {
-     STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).filter(|p| p.is_file())
-diff --git a/src/i18n.rs b/src/i18n.rs
-index 93ad1e0..480c16e 100644
---- a/src/i18n.rs
-+++ b/src/i18n.rs
-@@ -208,6 +208,9 @@ const TABLE: &[(&str, &str)] = &[
-     ("Share", "Bagikan"),
-     ("Download", "Unduh"),
-     ("Show in folder", "Tampilkan di folder"),
-+    ("Save a copy", "Simpan salinan"),
-+    ("Saved a copy", "Salinan tersimpan"),
-+    ("Delete from device", "Hapus dari perangkat"),
-     ("Remove like", "Batal suka"),
-     ("Remove from playlist", "Hapus dari playlist"),
-     ("Remove from library", "Hapus dari pustaka"),
-diff --git a/src/ui/actions.rs b/src/ui/actions.rs
-index c18526c..870a9bf 100644
---- a/src/ui/actions.rs
-+++ b/src/ui/actions.rs
-@@ -278,6 +278,24 @@ impl App {
-                 let for_video = if self.playing_as().is_some_and(|s| s.id == track.id) { self.current_id().map(str::to_owned) } else { None };
-                 self.backend.request(Req::Download { track, for_video });
-             }
-+            Action::DeleteDownload(track) => {
-+                if crate::downloads::remove(&track.id) {
-+                    self.selection.clear();
-+                    self.toast(format!("Deleted \u{201c}{}\u{201d} from this device", track.title));
-+                } else {
-+                    self.toast("Couldn't delete that file. Try again.");
-+                }
-+            }
-+            Action::SaveCopy(track) => {
-+                let Some(path) = crate::downloads::path(&track.id) else {
-+                    self.toast("That file is no longer on this device.");
-+                    return;
-+                };
-+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("song").to_owned();
-+                if !crate::filedialog::begin(crate::filedialog::Job::SaveSong, &name, &path) {
-+                    self.toast("Couldn't save a copy. Try again.");
-+                }
-+            }
-             Action::DownloadBatch(tracks) => {
-                 let count = tracks.len();
-                 self.toast(format!("Queued {count} songs to download..."));
-diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 307e92d..74e1d3a 100644
---- a/src/ui/mod.rs
-+++ b/src/ui/mod.rs
-@@ -230,6 +230,10 @@ pub enum Action {
-     RemoveFromPlaylist { playlist: String, items: Vec<(String, String)> },
-     Download(Track),
-     DownloadBatch(Vec<Track>),
-+    /// Delete a downloaded song's file from this device.
-+    DeleteDownload(Track),
-+    /// Save a copy of a downloaded song to a place the listener picks.
-+    SaveCopy(Track),
-     NewPlaylist(Vec<Track>),
-     EditPlaylist,
-     /// The open playlist's collaboration settings.
-diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index 896cd56..df21295 100644
---- a/src/ui/pages.rs
-+++ b/src/ui/pages.rs
-@@ -2861,18 +2861,19 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
-                 .color(theme::text_dim()),
-         );
-         ui.add_space(10.0);
--        ui.horizontal(|ui| {
-+        ui.horizontal_wrapped(|ui| {
-             if pill(ui, "Sync folder", None, false).clicked() {
-                 crate::downloads::sync_local_files();
-                 app.toast("Synced local music folder");
-             }
--            if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
-+            if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
-                 crate::downloads::open_folder();
-             }
-         });
-         return;
-     }
--    ui.horizontal(|ui| {
-+    // Wraps onto a second line on a narrow (portrait) screen instead of running off its edge.
-+    ui.horizontal_wrapped(|ui| {
-         if pill(ui, "Play", Some(icon::PLAY), true).clicked() {
-             app.actions.push(Action::Play(songs.clone(), 0));
-         }
-@@ -2883,7 +2884,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
-             crate::downloads::sync_local_files();
-             app.toast("Synced local music folder");
-         }
--        if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
-+        if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
-             crate::downloads::open_folder();
-         }
-     });
-@@ -4191,6 +4192,12 @@ pub(super) fn picked(app: &mut App, ctx: &egui::Context) {
-                 app.toast(crate::i18n::t("Backup saved"));
-             }
-         }
-+        crate::filedialog::Job::SaveSong => {
-+            // The song stays where it is; the copy went to the chosen place.
-+            if file.is_some() {
-+                app.toast(crate::i18n::t("Saved a copy"));
-+            }
-+        }
-         crate::filedialog::Job::RestoreBackup => {
-             if let Some(path) = file {
-                 restore_from(app, ctx, &path);
-@@ -4248,7 +4255,7 @@ fn settings_downloads(ui: &mut Ui) {
-                 crate::downloads::pick_folder(ui.ctx());
-             }
-             ui.add_space(6.0);
--            if pill(ui, "Open", Some(icon::FOLDER_OPEN), false).clicked() {
-+            if crate::downloads::CAN_OPEN_FOLDER && pill(ui, "Open", Some(icon::FOLDER_OPEN), false).clicked() {
-                 crate::downloads::open_folder();
-             }
-         });
-diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
-index 8737ec2..64838ed 100644
---- a/src/ui/widgets.rs
-+++ b/src/ui/widgets.rs
-@@ -1325,8 +1325,16 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
-     }
-     match crate::downloads::path(&t.id) {
-         Some(path) => {
--            if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
--                crate::downloads::show_file(&path);
-+            if crate::downloads::CAN_OPEN_FOLDER {
-+                if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
-+                    crate::downloads::show_file(&path);
-+                }
-+            } else if menu_action(ui, Some(icon::FOLDER_OPEN), "Save a copy") {
-+                // The songs live in the app's own storage, so they are copied out instead.
-+                acts.push(Action::SaveCopy(t.clone()));
-+            }
-+            if menu_action(ui, Some(icon::TRASH_2), "Delete from device") {
-+                acts.push(Action::DeleteDownload(t.clone()));
-             }
-         }
-         None => {
-diff --git a/src/android/filedialog.rs b/src/android/filedialog.rs
-index a9486db..36984ca 100644
---- a/src/android/filedialog.rs
-+++ b/src/android/filedialog.rs
-@@ -27,12 +27,15 @@ impl FileDialog {
-         self
-     }
- 
-+    /// Android's picker; waits for the answer, so call it from a worker thread only (every
-+    /// caller already does). The file is copied into the app's cache with its extension kept.
-     pub fn pick_file(self) -> Option<PathBuf> {
--        None
-+        ask("open", "", "").map(PathBuf::from)
-     }
- 
-+    /// The picker takes one file at a time here.
-     pub fn pick_files(self) -> Option<Vec<PathBuf>> {
--        None
-+        self.pick_file().map(|f| vec![f])
-     }
- 
-     pub fn pick_folder(self) -> Option<PathBuf> {
-@@ -44,6 +47,28 @@ impl FileDialog {
-     }
- }
- 
-+/// Asks the picker and waits for its answer: `None` when nothing was chosen (or no picker).
-+/// Never call it from the UI thread; the picker is another screen and answers much later.
-+fn ask(mode: &str, name: &str, file: &str) -> Option<String> {
-+    if !crate::media::start_picker(mode, name, file) {
-+        return None;
-+    }
-+    let give_up = std::time::Instant::now() + std::time::Duration::from_secs(600);
-+    while std::time::Instant::now() < give_up {
-+        std::thread::sleep(std::time::Duration::from_millis(200));
-+        if let Some(answer) = crate::media::picker_result() {
-+            return (!answer.is_empty()).then_some(answer);
-+        }
-+    }
-+    None
-+}
-+
-+/// Saves a copy of `file` where the listener picks, under `name`. Waits for the picker
-+/// (worker threads only). True when the copy was written.
-+pub fn save_copy(name: &str, file: &Path) -> bool {
-+    ask("save", name, &file.to_string_lossy()).is_some()
-+}
-+
- /// What a file the listener is being asked for is for. The picker is another screen and
- /// answers later, so these are asked with `begin` and collected with `finished` each frame.
- #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-diff --git a/src/ui/lyrics_share.rs b/src/ui/lyrics_share.rs
-index ca898a1..667d050 100644
---- a/src/ui/lyrics_share.rs
-+++ b/src/ui/lyrics_share.rs
-@@ -347,12 +347,13 @@ impl LyricsShare {
-         self.work = Some(Work::Save(rx));
-         self.message = None;
-         std::thread::spawn(move || {
--            let path = crate::filedialog::FileDialog::new().set_title("Save lyrics card").add_filter("PNG image", &["png"]).set_file_name("Seven lyrics.png").save_file();
--            let result = match path {
--                None => Ok(None),
--                Some(path) if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => Err("Please choose a filename ending in .png.".into()),
--                Some(path) => save_png(&path, &image).map(|()| Some(path)).map_err(|e| format!("Could not save PNG: {e}")),
-+            // Written first, then handed to Android's picker, which copies it where the listener chooses.
-+            let stage = crate::data_dir().join("Seven lyrics.png");
-+            let result = match save_png(&stage, &image) {
-+                Err(e) => Err(format!("Could not save PNG: {e}")),
-+                Ok(()) => Ok(crate::filedialog::save_copy("Seven lyrics.png", &stage).then(|| PathBuf::from("Seven lyrics.png"))),
-             };
-+            let _ = fs::remove_file(&stage);
-             let _ = tx.send(result);
-             wake.request_repaint();
-         });
-diff --git a/src/ui/recap.rs b/src/ui/recap.rs
-index f417176..0fa7bdd 100644
---- a/src/ui/recap.rs
-+++ b/src/ui/recap.rs
-@@ -227,11 +227,14 @@ fn write_png(shot: &egui::ColorImage, card: Rect, ppp: f32) {
-     let bytes: Vec<u8> = (y0..y1).flat_map(|y| shot.pixels[y * sw + x0..y * sw + x1].iter().flat_map(|p| [p.r(), p.g(), p.b(), 255])).collect();
-     let Some(img) = image::RgbaImage::from_raw((x1 - x0) as u32, (y1 - y0) as u32, bytes) else { return };
-     std::thread::spawn(move || {
--        let path = crate::filedialog::FileDialog::new().set_title(crate::i18n::t("Save weekly recap")).add_filter("PNG image", &["png"]).set_file_name("Seven weekly recap.png").save_file();
--        if let Some(path) = path
--            && let Err(e) = img.save(path)
--        {
--            eprintln!("recap: could not save the image: {e}");
-+        // Written first, then handed to Android's picker, which copies it where the listener chooses.
-+        let stage = crate::data_dir().join("Seven weekly recap.png");
-+        match img.save(&stage) {
-+            Ok(()) => {
-+                crate::filedialog::save_copy("Seven weekly recap.png", &stage);
-+            }
-+            Err(e) => eprintln!("recap: could not save the image: {e}"),
-         }
-+        let _ = std::fs::remove_file(&stage);
-     });
- }
-diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 74e1d3a..78d4fe6 100644
---- a/src/ui/mod.rs
-+++ b/src/ui/mod.rs
-@@ -2607,7 +2607,7 @@ impl eframe::App for App {
-         self.sync_look();
-         let look = self.look();
-         // Now playing is dark; once it's most of the way up, so is the player bar under it.
--        let np = theme::anim_bool(&ctx, "np-open", self.np_open && self.current().is_some(), 0.42);
-+        let np = nowplaying::progress(&ctx, self.np_open && self.current().is_some());
-         // The picture belongs to the player: it ends when the player goes down, and the
-         // decoder stops with it rather than running a clip nothing is showing. What it
-         // returns to is the setting, so the V key is a hand on the same light.
-diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index 9b8ece3..271a051 100644
---- a/src/ui/nowplaying.rs
-+++ b/src/ui/nowplaying.rs
-@@ -52,12 +52,46 @@ pub(super) fn lyrics_shown(app: &App, ctx: &egui::Context) -> bool {
-     app.np_open && view(app, ctx) == NpTab::Lyrics
- }
- 
-+/// Where a finger dragging the player down has taken it: the share of the window's height
-+/// it has gone down (present only while the finger is on it).
-+pub(super) fn drag_id() -> egui::Id {
-+    egui::Id::new("np-drag-down")
-+}
-+
-+/// How far up now playing stands, 0 (away) to 1 (fully up). It slides by itself when opened
-+/// or closed, follows a finger that drags it down, and from where the finger let go it
-+/// either goes on down (closed) or springs back up.
-+pub(super) fn progress(ctx: &egui::Context, open: bool) -> f32 {
-+    let base = theme::anim_bool(ctx, "np-open", open, 0.42);
-+    let keep_id = egui::Id::new("np-drag-keep");
-+    // (frame it was last moved on, the share of the way up the finger left it at)
-+    let (pass, mut keep): (u64, f32) = ctx.data(|d| d.get_temp(keep_id)).unwrap_or((u64::MAX, 1.0));
-+    let this_pass = ctx.cumulative_pass_nr();
-+    if pass != this_pass {
-+        if let Some(down) = ctx.data(|d| d.get_temp::<f32>(drag_id())).filter(|_| open) {
-+            keep = (1.0 - down).clamp(0.0, 1.0);
-+        } else if open && keep < 0.999 {
-+            // Let go without closing: back up.
-+            let dt = ctx.input(|i| i.stable_dt).min(0.05);
-+            keep += (1.0 - keep) * (1.0 - (-dt * 14.0).exp());
-+            if keep > 0.999 {
-+                keep = 1.0;
-+            }
-+            ctx.request_repaint();
-+        } else if base <= 0.001 {
-+            keep = 1.0;
-+        }
-+        ctx.data_mut(|d| d.insert_temp(keep_id, (this_pass, keep)));
-+    }
-+    base * keep
-+}
-+
- pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
-     use crate::preset::BgMode;
-     if !app.np_open {
-         app.clock_mode = false;
-     }
--    let t = theme::anim_bool(ctx, "np-open", app.np_open && app.current().is_some(), 0.42);
-+    let t = progress(ctx, app.np_open && app.current().is_some());
-     if t <= 0.001 {
-         return;
-     }
-diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
-index 9ea670d..14de7b0 100644
---- a/src/ui/nowplaying/phone.rs
-+++ b/src/ui/nowplaying/phone.rs
-@@ -130,15 +130,30 @@ pub(super) fn show(app: &mut App, ui: &mut Ui, now: f64, track: &crate::model::T
-         let zone = Rect::from_min_max(pos2(r.left(), bleed.top()), pos2(r.right(), zone_bottom.max(r.top() + 34.0)));
-         let sw = ui.interact(zone, ui.scope_id().with("np-phone-swipe"), Sense::drag());
-         let sid = egui::Id::new("np-phone-swipe-sum");
-+        // The player goes down with the finger (`nowplaying::progress` reads this), and on
-+        // letting go it closes if it was taken a good way down or thrown downwards.
-+        let height = ctx.content_rect().height().max(1.0);
-         if sw.drag_started() {
-             ctx.data_mut(|d| d.insert_temp(sid, 0.0f32));
-         }
-         if sw.dragged() {
-             let dy = sw.drag_delta().y;
--            ctx.data_mut(|d| *d.get_temp_mut_or_default::<f32>(sid) += dy);
-+            let sum = ctx.data_mut(|d| {
-+                let sum = d.get_temp_mut_or_default::<f32>(sid);
-+                *sum += dy;
-+                *sum
-+            });
-+            ctx.data_mut(|d| d.insert_temp(super::drag_id(), (sum / height).clamp(0.0, 1.0)));
-         }
--        if sw.drag_stopped() && ctx.data(|d| d.get_temp::<f32>(sid)).unwrap_or(0.0) > 70.0 {
--            app.np_open = false;
-+        if sw.drag_stopped() {
-+            let sum = ctx.data(|d| d.get_temp::<f32>(sid)).unwrap_or(0.0);
-+            let speed = ctx.input(|i| i.pointer.velocity().y);
-+            // A throw only counts with a little distance behind it, so a tap's jitter cannot close it.
-+            if sum > height * 0.2 || (speed > 700.0 && sum > 24.0) {
-+                app.np_open = false;
-+            }
-+            ctx.data_mut(|d| d.remove::<f32>(super::drag_id()));
-+            ctx.request_repaint();
-         }
-         let handle = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0), vec2(40.0, 5.0));
-         painter.rect_filled(handle, 2.5, Color32::from_white_alpha((170.0 * calm) as u8));
