@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 13 Des 2026 (sesi A60)
+Terakhir diperbarui: 13 Des 2026 (sesi A62)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -565,5 +565,21 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 ### Sesi A60 (15 Des 2026): romanisasi dan terjemahan lirik mati secara default
 - [x] `mod.rs`: `show_roman` dan `show_trans` default false bila belum pernah disimpan. Pilihan yang sudah tersimpan di HP tidak diubah.
 - Belum dikompil (perubahan satu baris).
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A61 (15 Des 2026): seven.patch Windows baru + fitur roll (gacha) di carousel HP
+- Permintaan user: roll di carousel seperti di Windows, roll di bawah kolom search (+ ikon mic di kolom search dihapus), dan suaranya.
+- Windows `seven.patch` terbaru (dari user) DIGANTI jadi `seven.patch` repo ini; `android.patch` di-rebase di atasnya (3-way, `git cherry-pick`). Isi baru dari Windows: `gacha.rs`, `sfx.rs` (tik dan lonceng dibuat dari sinus, lewat `AudioCmd::Sfx`), roll di hint Search (`gacha::search_roll`), ikon mic Search dibuang, pintu Listen together di Account (versi Windows menggantikan versi Android A49), perbaikan pill Windows (`going`/`glide`).
+- Keputusan saat menggabung: pill judul playlist/album saat di-scroll (`fx::note_title`) DIBUANG seperti di Windows (user minta clean di sana). Bila Android mau pill itu lagi, bilang.
+- [x] `hero.rs::compact` (carousel HP): slide "Random plays" (urutan kedua), reel sampul di atas kata-kata, penunjuk warna aksen, tombol "roll!!" berdadu yang berputar, tap sampul tengah memutar lagu, carousel tertahan selama undian dan setelahnya (HOLD), swipe/auto-geser mati saat berputar. Latar slide ini = gradien yang berubah mengikuti sampul yang lewat (`mixed_ground`).
+- Diperiksa: `cargo check` host lolos (dengan stub modul Android). Visual reel di HP belum dilihat; posisi reel dihitung dari tinggi kartu (band antara logo dan teks).
+- [ ] User: ganti `seven.patch`, `android.patch`, `progress-android.md`.
+
+### Sesi A62 (15 Des 2026): kotak garis putih sesaat saat menu titik tiga / opsi dibuka
+- Laporan user (+video): saat menu titik tiga dan menu opsi Settings dibuka, sebuah kotak garis putih kosong muncul satu frame.
+- Penyebab (dari video, per frame): frame pertama sebuah popup hanya mengukur isinya (isi tidak digambar, kotak belum di tempatnya), tetapi `PopupRim::show_rim` sudah menggambar rim specular dan memulai `bloom` memakai kotak itu.
+- [x] `widgets.rs::show_rim`: rim dan bloom baru dimulai dari frame kedua popup yang sama (cek lewat `cumulative_frame_nr` per layer). Berlaku untuk semua menu yang lewat `show_rim` (titik tiga di player/lagu/playlist, menu opsi Settings, dll).
+- Windows `seven.patch` punya kode yang sama; perbaikan ini bisa dipakai di sana.
+- Diperiksa: `cargo check` host lolos. Belum diuji di HP.
 - [ ] User: ganti `android.patch` + `progress-android.md`.
 
