@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 15 Des 2026 (sesi A67)
+Terakhir diperbarui: 15 Des 2026 (sesi A71)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -634,3 +634,35 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - Radius lebih kecil/besar: ubah `PULL_RADIUS` (16..28 wajar).
 - Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik). Risiko build rendah: `Painter::rect_stroke(rect, CornerRadius, Stroke, StrokeKind)` sama seperti pemakaian lain di `hero.rs`/`nowplaying.rs`.
 - [ ] User: ganti `android.patch` + `progress-android.md` (build.yml dan MediaBridge.java tidak berubah), push, pasang, tarik player ke bawah pelan-pelan dan cek sudut atas.
+
+### Sesi A68 (15 Des 2026): fade atas Home saat scroll dihapus (portrait dan landscape)
+- Permintaan user: hapus fade di atas ketika Home di-scroll, di portrait maupun landscape.
+- Penyebab: fade itu `fx::home_fade`, dipanggil dari `fx::pinned_head` (cabang `Page::Home`) dengan kekuatan `k * 0.96` begitu scroll > 20 pt (A66 baru memperbaikinya supaya sampai tepi, tapi user memang tidak mau ada).
+- [x] `fx.rs::pinned_head`: panggilan `home_fade(...)` dibungkus `if !cfg!(target_os = "android")`, jadi di Android tidak ada lagi fade tebal di atas Home saat scroll. Windows tidak berubah.
+- [x] `fx.rs::home_fade`: dikembalikan ke versi asli desktop (cabang Android dari A66 dibuang karena tak terpakai lagi).
+- Tidak diubah: tulisan "Home"/salam beserta glow `text_shadow` yang tetap menempel di atas saat scroll, fade statis carousel portrait (`hero::compact`, A25/A26), wash carousel landscape (`hero::show`, A66), `mode_fade` (A66), `top_fade` (tetap mati di Android), `pages.rs::page_wash`.
+- Diuji `git apply` di atas base-src + seven.patch: pohon hasil identik dengan pohon kerja; kurung seimbang. Belum dikompil (sandbox tanpa cargo). Risiko build sangat rendah: hanya menambah `if` dan mengembalikan fungsi ke versi asli.
+- Risiko tampilan: tanpa fade, baris rak yang lewat di belakang tulisan "Home" bisa menabrak teks; glow `text_shadow` yang jadi satu-satunya pelindung. Bila kurang terbaca, kirim screenshot.
+- [ ] User: ganti `android.patch` + `progress-android.md` (build.yml dan MediaBridge.java tidak berubah), push, pasang, scroll Home di portrait dan landscape, cek bagian atas.
+
+### Sesi A69 (15 Des 2026): Back sistem di dalam group Settings kembali ke Settings
+- Permintaan user: masuk ke salah satu group di Settings lalu tekan Back (gestur bawaan HP) jangan langsung ke Home, tapi ke Settings, seperti pill nama group di atas.
+- Penyebab: group Settings (`app.settings_group`) bukan entri di riwayat halaman (`app.back`), jadi `android_back` langsung `nav_back()` ke halaman sebelumnya (Home).
+- [x] `mod.rs::android_back(ctx)` (kini menerima `ctx`): urutan Back: login dialog, antrean, lirik, player besar, lalu BARU: di Settings dengan room Listen together terbuka -> `jam_open = false`; di Settings dengan `settings_group` terisi -> `settings_group = None` + `settings-to-top` (sama persis dengan pill di `pages.rs::settings_head`); selain itu riwayat halaman; dari layar pertama minimize. Satu Back dari group = ke daftar Settings, Back berikutnya = ke halaman sebelumnya.
+- Tidak diubah: pill di atas, pencarian Settings (saat kotak berisi kata, tidak ada "di dalam group"), tombol Back Windows.
+- Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik), kurung seimbang. Belum dikompil/diuji di HP. Risiko build sangat rendah (`ctx.data_mut` dan `Page: PartialEq` sudah dipakai di tempat lain).
+- [ ] User: ganti `android.patch` + `progress-android.md` (sisanya tidak berubah), push, pasang, buka group Settings (termasuk About Seven dan Listen together), tekan Back dengan gestur.
+
+### Sesi A70 (15 Des 2026): sudut atas player saat ditarik kurang bulat
+- Laporan user: sudut atas player saat ditarik masih kurang rounded.
+- [x] `nowplaying.rs`: `PULL_RADIUS` 20 -> 32 pt (tetap satu konstanta; wajar 28..40).
+- PENDING (belum dikerjakan, menunggu jawaban user): user juga minta sudut itu tidak lagi berupa potongan hitam (`round_top`, A67), tapi rounded sungguhan yang tembus ke halaman di belakang. Itu butuh setiap jalur latar player dibuat bulat sendiri (shader `art_bg.paint`, `paint_grid`, scrim `vgradient`, `paint_cover_fill`/`phone.rs::faded_cover`, klip video `fill`, `rect_filled`), karena egui tidak bisa clip ke bentuk bulat. Ditanyakan ke user: latar player mana yang dipakai sehari-hari (untuk dikerjakan dulu), atau semuanya sekaligus.
+- Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik). Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A71 (15 Des 2026): sudut bulat player saat ditarik DIBATALKAN
+- Permintaan user: bila tidak bisa dibuat rounded native (tembus ke halaman di belakang), batalkan dan kembalikan seperti yang lama.
+- [x] `nowplaying.rs`: `round_top`, `PULL_RADIUS` (A67/A70) dan dua panggilannya di `overlay` dibuang. Sudut atas player kembali siku seperti sebelum A67. Tarikan yang mengikuti jari + lempar cepat (A65) tidak diubah.
+- Catatan: pertanyaan A70 (jalur latar mana yang dibulatkan) tidak jadi dikerjakan. Bila nanti mau sudut bulat tembus sungguhan, itu butuh tiap jalur latar player dibulatkan sendiri (shader `art_bg.paint`, `paint_grid`, scrim, `paint_cover_fill`/`faded_cover`, klip video, `rect_filled`).
+- Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik), kurung seimbang. Belum dikompil. Risiko build sangat rendah (hanya penghapusan; `page_ground` dan `Color32` masih dipakai di tempat lain).
+- [ ] User: ganti `android.patch` + `progress-android.md`.

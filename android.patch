@@ -2321,7 +2321,7 @@ index c18526c..7333e10 100644
                  self.toast(format!("Queued {count} songs to download..."));
                  for track in tracks {
 diff --git a/src/ui/fx.rs b/src/ui/fx.rs
-index e697840..608d20d 100644
+index e697840..6f7132b 100644
 --- a/src/ui/fx.rs
 +++ b/src/ui/fx.rs
 @@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
@@ -2333,42 +2333,15 @@ index e697840..608d20d 100644
          let Ok(img) = image::open(&file) else { return };
          let side = img.width().min(img.height());
          if side == 0 {
-@@ -548,16 +548,29 @@ pub fn discord_mark(p: &egui::Painter, c: Pos2, width: f32, ink: Color32) {
+@@ -548,6 +548,7 @@ pub fn discord_mark(p: &egui::Painter, c: Pos2, width: f32, ink: Color32) {
  // ------------------------------------------------------------------ pinned heads
  
  /// Home's thick fade: nearly solid from the window's top left corner, gone 84 points down.
-+///
-+/// Android: it runs over the WHOLE window, status bar and the stretch beside the page too.
-+/// `content_rect` is shrunk by the system bars and a plain layer painter is clipped to it, so
-+/// the fade used to stop short at the status bar's lower edge (the cover showed raw above that
-+/// line) and at the page's right margin, portrait and landscape alike.
++/// Desktop only; Android never calls it (session A68).
  fn home_fade(ui: &Ui, inner: Rect, ground: Color32, strength: f32) {
      if strength <= 0.01 {
          return;
-     }
--    let screen = ui.ctx().content_rect();
--    // A layer painter: the page's own is clipped to the panel's margins, which cut the fade.
--    let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(Rect::from_min_max(screen.min, pos2(inner.right(), screen.bottom())));
-+    let ctx = ui.ctx();
-+    let screen = ctx.content_rect();
-     let solid = theme::with_alpha(ground, strength);
--    painter.rect_filled(Rect::from_min_max(screen.min, pos2(inner.right(), inner.top())), 0.0, solid);
--    let r = Rect::from_min_max(pos2(screen.left(), inner.top()), pos2(inner.right(), inner.top() + 84.0));
-+    let (painter, left, top, right) = if cfg!(target_os = "android") {
-+        let window = crate::layout::bleed(ctx, screen);
-+        (crate::layout::window_painter(ctx, ui.layer_id()), window.left(), window.top(), window.right())
-+    } else {
-+        // A layer painter: the page's own is clipped to the panel's margins, which cut the fade.
-+        (ctx.layer_painter(ui.layer_id()).with_clip_rect(Rect::from_min_max(screen.min, pos2(inner.right(), screen.bottom()))), screen.left(), screen.top(), inner.right())
-+    };
-+    if inner.top() > top + 0.5 {
-+        painter.rect_filled(Rect::from_min_max(pos2(left, top), pos2(right, inner.top())), 0.0, solid);
-+    }
-+    let r = Rect::from_min_max(pos2(left, inner.top()), pos2(right, inner.top() + 84.0));
-     shell::vgradient(&painter, r, solid, Color32::TRANSPARENT);
- }
- 
-@@ -569,7 +582,8 @@ const FADE: f32 = 0.82;
+@@ -569,7 +570,8 @@ const FADE: f32 = 0.82;
  /// head up there (Search, Settings) pass false. Below the scroll's top it dies away on an
  /// S curve, so it has no line where it starts or ends.
  pub fn top_fade(ui: &Ui, inner: Rect, ground: Color32, strength: f32, depth: f32, up: bool) {
@@ -2378,7 +2351,19 @@ index e697840..608d20d 100644
          return;
      }
      let screen = ui.ctx().content_rect();
-@@ -620,16 +634,31 @@ pub fn pinned_head(app: &App, ui: &mut Ui, page: &Page, inner: Rect, scroll_y: f
+@@ -609,7 +611,10 @@ pub fn pinned_head(app: &App, ui: &mut Ui, page: &Page, inner: Rect, scroll_y: f
+             };
+             let m = theme::ease_in_out((scroll_y / 90.0).clamp(0.0, 1.0));
+             let k = theme::ease_out(((scroll_y - 20.0) / 60.0).clamp(0.0, 1.0));
+-            home_fade(ui, inner, ground, k * 0.96);
++            // Android: no fade over the top of Home while it scrolls (session A68), in portrait and landscape.
++            if !cfg!(target_os = "android") {
++                home_fade(ui, inner, ground, k * 0.96);
++            }
+             // Where Home's hero said it would put the title this frame (nothing while it is loading).
+             let greet = ctx.data(|d| d.get_temp::<(String, f32, f32, u64)>(Id::new("home-greet"))).filter(|g| g.3 == ctx.cumulative_pass_nr());
+             let x = greet.as_ref().map_or(left + 2.0, |g| g.1);
+@@ -620,16 +625,31 @@ pub fn pinned_head(app: &App, ui: &mut Ui, page: &Page, inner: Rect, scroll_y: f
                  // Climbs with the page until the line is level with the pinned name, then stays.
                  let size = 34.0 - 4.0 * m;
                  let y = top.max(inner.top() + 13.0) + (34.0 - size) * 0.5 - 5.0 * m;
@@ -2411,7 +2396,7 @@ index e697840..608d20d 100644
  /// The listener's portrait at the top right of every page; a tap opens Settings, where
  /// the name and photo are changed.
  pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
-@@ -649,6 +678,65 @@ pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
+@@ -649,6 +669,65 @@ pub fn profile_button(app: &mut App, ui: &mut Ui, inner: Rect) {
      }
  }
  
@@ -2477,7 +2462,7 @@ index e697840..608d20d 100644
  /// Dark to light and back as a soft dissolve: for a moment a sheet of the old mode's
  /// colour lies over the window and thins out, instead of the colours cutting over.
  pub fn mode_fade(ctx: &Context, light: bool) {
-@@ -663,7 +751,9 @@ pub fn mode_fade(ctx: &Context, light: bool) {
+@@ -663,7 +742,9 @@ pub fn mode_fade(ctx: &Context, light: bool) {
      if t < 1.0 {
          let k = 1.0 - theme::ease_in_out(t.max(0.0));
          let layer = egui::LayerId::new(egui::Order::Foreground, Id::new("mode-fade-layer"));
@@ -2939,7 +2924,7 @@ index 480a592..667d050 100644
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f5..303355e 100644
+index 82ee8f5..26ba94e 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -2988,14 +2973,14 @@ index 82ee8f5..303355e 100644
              lyric_prefs: lyric_prefs::Prefs::load(&get),
              lyric_view: Default::default(),
              sidebar_lyric_view: Default::default(),
-@@ -1826,6 +1828,24 @@ impl App {
+@@ -1826,6 +1828,33 @@ impl App {
          self.page_loaded();
      }
  
 +    /// Android's own Back (the gesture or the navigation bar's button): close what is open,
 +    /// then step back through the pages, and from the first screen send the app to the
 +    /// background the way every other app does.
-+    fn android_back(&mut self) {
++    fn android_back(&mut self, ctx: &egui::Context) {
 +        if crate::login::dismiss() {
 +            return;
 +        }
@@ -3003,7 +2988,16 @@ index 82ee8f5..303355e 100644
 +            self.queue_open = false;
 +        } else if self.lyrics_open && !self.np_open {
 +            self.lyrics_open = false;
-+        } else if self.np_open || !self.back.is_empty() {
++        } else if self.np_open {
++            self.nav_back();
++        } else if self.page == Page::Settings && self.jam_open {
++            // A Listen together room: Back closes it, like the room's own way out.
++            self.jam_open = false;
++        } else if self.page == Page::Settings && self.settings_group.is_some() {
++            // Inside a Settings group: Back goes to Settings' home, like the pill at the top.
++            self.settings_group = None;
++            ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings-to-top"), true));
++        } else if !self.back.is_empty() {
 +            self.nav_back();
 +        } else {
 +            crate::layout::minimize();
@@ -3013,7 +3007,7 @@ index 82ee8f5..303355e 100644
      fn nav_back(&mut self) {
          if self.np_open {
              self.np_open = false;
-@@ -2306,7 +2326,14 @@ impl App {
+@@ -2306,7 +2335,14 @@ impl App {
      /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
      /// edge on, and a little more for its shadow.
      fn bar_height(&self) -> f32 {
@@ -3029,7 +3023,7 @@ index 82ee8f5..303355e 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2415,14 @@ impl App {
+@@ -2388,8 +2424,14 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -3044,7 +3038,7 @@ index 82ee8f5..303355e 100644
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2594,11 @@ impl eframe::App for App {
+@@ -2561,8 +2603,11 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -3056,7 +3050,7 @@ index 82ee8f5..303355e 100644
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2608,7 @@ impl eframe::App for App {
+@@ -2572,7 +2617,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -3065,7 +3059,7 @@ index 82ee8f5..303355e 100644
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2637,9 @@ impl eframe::App for App {
+@@ -2601,6 +2646,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -3075,7 +3069,7 @@ index 82ee8f5..303355e 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2653,9 @@ impl eframe::App for App {
+@@ -2614,7 +2662,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -3086,7 +3080,7 @@ index 82ee8f5..303355e 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2667,7 @@ impl eframe::App for App {
+@@ -2626,7 +2676,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -3095,7 +3089,7 @@ index 82ee8f5..303355e 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2678,7 @@ impl eframe::App for App {
+@@ -2637,7 +2687,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -3104,7 +3098,7 @@ index 82ee8f5..303355e 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2697,13 @@ impl eframe::App for App {
+@@ -2656,6 +2706,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -3118,7 +3112,7 @@ index 82ee8f5..303355e 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2728,15 @@ impl eframe::App for App {
+@@ -2680,13 +2737,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -3138,7 +3132,7 @@ index 82ee8f5..303355e 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2747,7 @@ impl eframe::App for App {
+@@ -2697,6 +2756,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -3146,7 +3140,7 @@ index 82ee8f5..303355e 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2762,11 @@ impl eframe::App for App {
+@@ -2711,7 +2771,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -3159,7 +3153,7 @@ index 82ee8f5..303355e 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2819,20 @@ impl eframe::App for App {
+@@ -2764,6 +2828,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -3173,7 +3167,7 @@ index 82ee8f5..303355e 100644
 +                    if *key == egui::Key::BrowserBack || *physical_key == Some(egui::Key::BrowserBack))
 +            });
 +            if back {
-+                self.android_back();
++                self.android_back(ctx);
 +                ctx.request_repaint();
 +            }
 +        }
@@ -3181,10 +3175,10 @@ index 82ee8f5..303355e 100644
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index a21bc7b..898b630 100644
+index a21bc7b..271a051 100644
 --- a/src/ui/nowplaying.rs
 +++ b/src/ui/nowplaying.rs
-@@ -52,12 +52,67 @@ pub(super) fn lyrics_shown(app: &App, ctx: &egui::Context) -> bool {
+@@ -52,12 +52,46 @@ pub(super) fn lyrics_shown(app: &App, ctx: &egui::Context) -> bool {
      app.np_open && view(app, ctx) == NpTab::Lyrics
  }
  
@@ -3222,27 +3216,6 @@ index a21bc7b..898b630 100644
 +    base * keep
 +}
 +
-+/// Radius of the player's top corners while it is pulled down (or sliding in or out), in points.
-+/// Kept modest on purpose: a gentle round, not a pill. Raise or lower to taste.
-+const PULL_RADIUS: f32 = 20.0;
-+
-+/// Rounds the player's top left and right corners while it is not fully up, and squares them
-+/// again as it settles at the top of the window (the radius grows over the first ~2.5% of the
-+/// way down, so a small pull already shows it). The backdrop is drawn by several different
-+/// routes (shader, gradient mesh, cover, flat fill) that cannot all be clipped to a rounded
-+/// shape, so instead a ring of the page's ground colour is drawn OUTSIDE a rounded outline of
-+/// the player's rect: clipped to that rect, only the four-sided corner pieces are left, with an
-+/// anti-aliased curve. `painter` must be clipped to `bg`.
-+fn round_top(painter: &egui::Painter, bg: Rect, ground: Color32, t: f32) {
-+    let r = (PULL_RADIUS * ((1.0 - t) * 40.0).clamp(0.0, 1.0)).round();
-+    if r < 1.0 {
-+        return;
-+    }
-+    let cr = egui::CornerRadius { nw: r as u8, ne: r as u8, sw: 0, se: 0 };
-+    // The corner piece reaches (sqrt(2) - 1) * r from the curve, so the ring is wider than that.
-+    painter.rect_stroke(bg, cr, egui::Stroke::new(r * 0.6 + 2.0, ground), egui::StrokeKind::Outside);
-+}
-+
  pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
      use crate::preset::BgMode;
      if !app.np_open {
@@ -3253,7 +3226,7 @@ index a21bc7b..898b630 100644
      if t <= 0.001 {
          return;
      }
-@@ -66,6 +121,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -66,6 +100,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
      // under it belongs to the pages it covers.
      let full = screen;
      let rect = full.translate(vec2(0.0, full.height() * (1.0 - t)));
@@ -3262,7 +3235,7 @@ index a21bc7b..898b630 100644
      if app.video_on && !app.clock_mode {
          picture(app, ctx, rect);
      }
-@@ -87,26 +144,27 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -87,26 +123,26 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
              if !app.fullscreen {
                  super::titlebar::drag_area(ui, Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT)), "now-playing");
              }
@@ -3272,7 +3245,6 @@ index a21bc7b..898b630 100644
              if app.clock_mode {
 -                painter.rect_filled(rect, 0.0, Color32::BLACK);
 +                painter.rect_filled(bg, 0.0, Color32::BLACK);
-+                round_top(&painter, bg, super::shell::page_ground(app), t);
                  let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                  clock_body(app, &mut child, now);
                  return;
@@ -3296,7 +3268,7 @@ index a21bc7b..898b630 100644
                      let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                      child.set_clip_rect(area);
                      widgets::paint_cover_fill(&child, area, &track.thumbs, Color32::from_gray((b.np_dim.clamp(0.0, 1.0) * 255.0) as u8));
-@@ -115,12 +173,12 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -115,12 +151,12 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                          super::shell::hgradient(&painter, fade, Color32::TRANSPARENT, solid);
                      }
                  }
@@ -3312,7 +3284,7 @@ index a21bc7b..898b630 100644
                      Params {
                          time: app.bg_time as f32,
                          blend,
-@@ -135,19 +193,20 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+@@ -135,19 +171,19 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                  // fill here would hide the theme the window is already showing.
                  let solid = if app.fullscreen { theme::with_alpha(look.solid(), 0.55) } else { look.solid() };
                  if let Some(g) = &grid {
@@ -3334,11 +3306,10 @@ index a21bc7b..898b630 100644
              let k = b.scrim / 0.3;
 -            super::shell::vgradient(ui.painter(), rect, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
 +            super::shell::vgradient(&painter, bg, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
-+            round_top(&painter, bg, super::shell::page_ground(app), t);
              let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(32.0, 20.0))));
              body(app, &mut child, now, picture.is_some());
          });
-@@ -336,6 +395,8 @@ fn fill_part(ui: &Ui, rect: Rect, whole: Rect, clip: &widgets::MotionSprite, tin
+@@ -336,6 +372,8 @@ fn fill_part(ui: &Ui, rect: Rect, whole: Rect, clip: &widgets::MotionSprite, tin
  /// like that pane it runs the window's full height rather than starting under the header.
  const VIDEO_PANEL_W: f32 = 420.0;
  
@@ -3347,7 +3318,7 @@ index a21bc7b..898b630 100644
  /// The player's own body. `video` is whether the music video's picture is on screen: the
  /// layout is the video's while the clip is playing, and the player's own otherwise.
  fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
-@@ -349,6 +410,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
+@@ -349,6 +387,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
          None => track,
      };
      let heard = if hold.is_some() { track.clone() } else { app.playing_track().cloned().unwrap_or_else(|| track.clone()) };
@@ -3360,7 +3331,7 @@ index a21bc7b..898b630 100644
      let look = app.look();
      let cs = &look.cover;
      let area = ui.max_rect();
-@@ -422,11 +489,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
+@@ -422,11 +466,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, video: bool) {
              app.set_fullscreen(ui.ctx(), false);
          }
      }
@@ -3380,7 +3351,7 @@ index a21bc7b..898b630 100644
      }
      let mut edge = vedge - super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0);
      if old && app.show_volume {
-@@ -1262,9 +1332,23 @@ fn split_explicit(title: &str) -> (String, bool) {
+@@ -1262,9 +1309,23 @@ fn split_explicit(title: &str) -> (String, bool) {
  /// Size of the artwork laid out in `col`: what is left once the sleeve's information,
  /// its bar and the transport underneath it have taken their room.
  fn art_side(cs: &crate::preset::CoverStyle, col: Rect, old: bool) -> f32 {
@@ -3407,7 +3378,7 @@ index a21bc7b..898b630 100644
  }
  
  /// The sleeve: art, title and artists, the seek line with its two times, then the
-@@ -1329,9 +1413,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
+@@ -1329,9 +1390,8 @@ fn fill_edge(ui: &Ui, rect: Rect, clip: &widgets::MotionSprite, tint: Color32) {
      } else {
          Rect::from_center_size(pos2(0.5, 0.5), vec2(b / a, 1.0))
      };
@@ -3419,7 +3390,7 @@ index a21bc7b..898b630 100644
          .with_clip_rect(screen)
          .add(egui::epaint::RectShape::filled(rect, 0.0, tint).with_texture(clip.id, uv));
  }
-@@ -1346,7 +1429,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1346,7 +1406,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      let cs = &look.cover;
      let old = app.old_player;
      let reserve = if old { 250.0 } else { 360.0 };
@@ -3430,7 +3401,7 @@ index a21bc7b..898b630 100644
      let round = cs.shape != Shape::Rounded;
      let radius = if round { side / 2.0 } else { cs.radius.clamp(0.0, side / 2.0) };
      // Apple draws the sleeve smaller while the song is held: the layout stays put, only the
-@@ -1443,17 +1528,19 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1443,17 +1505,19 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
          }
      }
      // Title and artists: 17 semibold over 15 secondary, left-aligned to the art.
@@ -3456,7 +3427,7 @@ index a21bc7b..898b630 100644
      let ctl = |old_dx: f32, new_dx: f32| if old { pos2(art.right() + old_dx, info_y + 14.0) } else { pos2(art.center().x + new_dx, btn_y) };
      // Apple keeps "(Explicit)" out of the name and wears it as a small colour-synced square
      // after the title instead.
-@@ -1490,7 +1577,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1490,7 +1554,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      }
      let line_w = text_w;
      let line_x = if old { x0 } else { art.center().x - widgets::galley(ui, &line, theme::semibold(15.0), theme::text_dim(), line_w).size().x / 2.0 };
@@ -3465,7 +3436,7 @@ index a21bc7b..898b630 100644
      let line_over = widgets::galley(ui, &line, theme::semibold(15.0), theme::text_dim(), 4000.0).size().x > line_w + 1.0;
      let line_hover = line_over && ui.rect_contains_pointer(Rect::from_min_size(pos2(if old { x0 } else { art.center().x - line_w / 2.0 }, line_y - 2.0), vec2(line_w, 22.0)));
      // Too long for its room, the line scrolls under the pointer like the name above it.
-@@ -1612,15 +1699,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1612,15 +1676,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      // spread over the sleeve's own width — the outer pair a hair inside its edges, the
      // skips a little under a quarter of the side out from the play button.
      // The minimal player's play and skips share one size, the outer marks a touch larger than before.
@@ -3487,7 +3458,7 @@ index a21bc7b..898b630 100644
      let ty = if old { (times_y + icons[2]).min(col.bottom() - 26.0 - icons[2] * 1.5) } else { ty_new };
      // Held for the handoff's first half: its last stretch is where the pointer is,
      // and seeking the queue's song from here would cut the mix.
-@@ -1672,7 +1762,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1672,7 +1739,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      if badge_w > 0.0 {
          let base_opacity = ui.opacity();
          ui.set_opacity(base_opacity * super::fx::calm(ui.ctx()));
@@ -3496,7 +3467,7 @@ index a21bc7b..898b630 100644
          ui.set_opacity(base_opacity);
      }
      // While the two songs blend, its name sits there instead.
-@@ -1680,13 +1770,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1680,13 +1747,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      if mixed > 0.01 && badge_w == 0.0 {
          let accent = theme::with_alpha(app.accent_color(), mixed);
          let g = widgets::galley(ui, "Mixing", theme::semibold(10.5), accent, 80.0);
@@ -3512,7 +3483,7 @@ index a21bc7b..898b630 100644
      // The marks are primary white, an off shuffle or repeat tertiary; a pressed button
      // shrinks to 90%, as the reference's does.
      let ink = |h: f32, base: f32, on: f32| theme::with_alpha(theme::lerp_color(theme::with_alpha(Color32::WHITE, base), Color32::WHITE, h), on);
-@@ -1764,13 +1854,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
+@@ -1764,13 +1831,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
      }
      // Minimal: the volume stands under the transport, always in view.
      if !old && app.show_volume {
@@ -3528,7 +3499,7 @@ index a21bc7b..898b630 100644
          let out = output_pill(app, ui, pos2(art.center().x, row_y));
          // The sleep timer's countdown waits beside it while one is running.
          sleep_pill(app, ui, pos2(out.right() + 8.0, row_y));
-@@ -2014,7 +2104,20 @@ fn decorations<'a>(
+@@ -2014,7 +2081,20 @@ fn decorations<'a>(
  }
  
  fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool, surface: karaoke::Surface) {
