@@ -4024,10 +4024,90 @@ index 0000000..14de7b0
 +    }
 +}
 diff --git a/src/ui/offline.rs b/src/ui/offline.rs
-index dbf5f4e..e385751 100644
+index dbf5f4e..bf90ebb 100644
 --- a/src/ui/offline.rs
 +++ b/src/ui/offline.rs
-@@ -153,10 +153,10 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
+@@ -13,7 +13,7 @@
+ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ use egui::{Align2, Color32, Context, Rect, Sense, pos2, vec2};
+ 
+@@ -51,17 +51,37 @@ impl Net {
+         let (flag, ask, done, busy) = (online.clone(), retry.clone(), checks.clone(), looking.clone());
+         let _ = std::thread::Builder::new().name("net-watch".into()).spawn(move || {
+             let mut misses = 0u32;
++            // When the last lap ended, whether the window was in front at the last lap, and
++            // until when the connection is still settling after the app came back.
++            let mut last_lap = Instant::now();
++            let mut was_front = true;
++            let mut settle_until: Option<Instant> = None;
+             loop {
++                let begun = Instant::now();
++                let front = in_front();
++                // The app was away: either the window was gone, or the process itself was frozen
++                // (a lap that should take seconds took far longer). Either way the network needs
++                // a moment after the return, and a miss in that moment is not an outage.
++                if (front && !was_front) || begun.duration_since(last_lap) > Duration::from_secs(20) {
++                    settle_until = Some(begun + SETTLE);
++                    misses = 0;
++                }
++                was_front = front;
++                let settling = settle_until.is_some_and(|t| begun < t);
+                 busy.store(true, Ordering::Relaxed);
+-                let up = reachable();
++                let up = reachable(Duration::from_millis(if settling { 2500 } else { 1200 }));
+                 busy.store(false, Ordering::Relaxed);
+-                // Two misses in a row make it official; one hit is enough to be back.
++                // Two misses in a row make it official; one hit is enough to be back. Not while
++                // the connection is settling after a return, and an outage that began while the
++                // app was out of sight is never announced (nobody saw it, and it is over or
++                // shows by itself once the app is in front again).
+                 misses = if up { 0 } else { misses + 1 };
+-                let verdict = misses < 2;
++                let verdict = misses < 2 || settling || !front;
+                 if flag.swap(verdict, Ordering::Relaxed) != verdict {
+                     ctx.request_repaint();
+                 }
+                 done.fetch_add(1, Ordering::Relaxed);
++                last_lap = Instant::now();
+                 // The wait is cut short by a Retry, so the next look starts at once.
+                 let ticks = if up { 50 } else { 10 };
+                 for _ in 0..ticks {
+@@ -90,11 +110,27 @@ impl Net {
+     }
+ }
+ 
++/// How long the connection is given to come back after the app returns to the front (or the
++/// process wakes from a freeze) before a miss counts as an outage.
++const SETTLE: Duration = Duration::from_secs(12);
++
++/// Whether the app's window is in front. Android takes the window away while the app is in the
++/// background, and the connection is not looked at as an outage then.
++fn in_front() -> bool {
++    #[cfg(target_os = "android")]
++    {
++        crate::layout::drawing()
++    }
++    #[cfg(not(target_os = "android"))]
++    {
++        true
++    }
++}
++
+ /// Whether anything outside answers: a few public addresses (no name lookup needed), then the
+ /// service the app lives on.
+-fn reachable() -> bool {
++fn reachable(timeout: Duration) -> bool {
+     const IPS: [&str; 3] = ["1.1.1.1:443", "8.8.8.8:443", "9.9.9.9:443"];
+-    let timeout = Duration::from_millis(1200);
+     for a in IPS {
+         if let Ok(addr) = a.parse::<SocketAddr>()
+             && TcpStream::connect_timeout(&addr, timeout).is_ok()
+@@ -153,10 +189,10 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
      }
  
      let screen = ctx.content_rect();
@@ -4041,7 +4121,7 @@ index dbf5f4e..e385751 100644
      let mut go: Option<Page> = None;
      let mut play = false;
      let mut close = false;
-@@ -173,37 +173,36 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
+@@ -173,37 +209,36 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
              ui.multiply_opacity(t);
              let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
              let p = ui.painter().clone();
@@ -4093,7 +4173,7 @@ index dbf5f4e..e385751 100644
              // With downloads on the device the first button plays them; without, it opens the page.
              let ways: [(&str, Option<Page>, f32); 2] = if downloads > 0 {
                  [(crate::i18n::t("Play downloads"), None, room * 0.56), (crate::i18n::t("Local music"), Some(Page::Local), room * 0.44)]
-@@ -211,11 +210,11 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
+@@ -211,11 +246,11 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
                  [(crate::i18n::t("Downloaded music"), Some(Page::Downloads), room * 0.56), (crate::i18n::t("Local music"), Some(Page::Local), room * 0.44)]
              };
              for (label, page, bw) in ways {
@@ -4108,7 +4188,7 @@ index dbf5f4e..e385751 100644
                  p.text(r.center(), Align2::CENTER_CENTER, label, font.clone(), Color32::WHITE);
                  if resp.clicked() {
                      match page {
-@@ -225,12 +224,12 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
+@@ -225,12 +260,12 @@ pub fn show(app: &mut App, ctx: &Context, _now: f64) {
                  }
              }
              // Retry looks for the connection now; while it looks, it says so and waits.
@@ -4124,7 +4204,7 @@ index dbf5f4e..e385751 100644
              p.text(r.center(), Align2::CENTER_CENTER, if checking { crate::i18n::t("Checking…") } else { crate::i18n::t("Retry") }, font, if checking { theme::text_dim() } else { Color32::WHITE });
              if resp.clicked() {
                  retry = true;
-@@ -294,9 +293,9 @@ fn back_online_card(app: &App, ctx: &Context) {
+@@ -294,9 +329,9 @@ fn back_online_card(app: &App, ctx: &Context) {
          return;
      }
      let screen = ctx.content_rect();
@@ -4137,7 +4217,7 @@ index dbf5f4e..e385751 100644
      egui::Area::new(egui::Id::new("online-notice"))
          .order(egui::Order::Foreground)
          .fixed_pos(at)
-@@ -305,18 +304,18 @@ fn back_online_card(app: &App, ctx: &Context) {
+@@ -305,18 +340,18 @@ fn back_online_card(app: &App, ctx: &Context) {
              ui.multiply_opacity(t);
              let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
              let p = ui.painter().clone();
@@ -4200,7 +4280,7 @@ index 3592a62..04d5f79 100644
  
  fn keys(app: &App, ui: &mut Ui) -> Option<Step> {
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250f..51c0d12 100644
+index dc7250f..360a7dc 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -4306,7 +4386,7 @@ index dc7250f..51c0d12 100644
          ui.add_space(18.0 * (1.0 - t));
          // The sidebar's other entries, for the pages the Library tab owns.
          if super::tabbar::lit_tab(&page) == Some(2) {
-@@ -142,14 +209,19 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -142,14 +209,26 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
              Page::Transfer => super::transfer::page(app, ui, now),
          }
          // Room to scroll the last rows clear of the player's frosted strip.
@@ -4318,7 +4398,14 @@ index dc7250f..51c0d12 100644
 +    .inner;
 +    // The page without the stretch under the bars: where its heads, avatar and bars stand.
 +    let safe = Rect::from_min_max(pos2(out.inner_rect.left(), out.inner_rect.top() + top_ext), pos2(out.inner_rect.right(), out.inner_rect.bottom() - bottom_ext));
-+    super::tabbar::follow_scroll(ui.ctx(), page == Page::Home, out.state.offset().y, out.content_size.y - out.inner_rect.height());
++    // Every page makes the bar and the player follow its scroll (keyed by page, so a new page starts afresh).
++    let page_key = {
++        use std::hash::{Hash, Hasher};
++        let mut h = std::collections::hash_map::DefaultHasher::new();
++        page.hash(&mut h);
++        h.finish()
++    };
++    super::tabbar::follow_scroll(ui.ctx(), page_key, out.state.offset().y, out.content_size.y - out.inner_rect.height());
      // What stays at the top as Home scrolls (its mark turning into its name).
 -    super::fx::pinned_head(app, ui, &page, out.inner_rect, out.state.clamped_offset().y);
 +    super::fx::pinned_head(app, ui, &page, safe, out.state.clamped_offset().y);
@@ -4330,7 +4417,7 @@ index dc7250f..51c0d12 100644
          super::fx::profile_button(app, ui, corner);
      }
      // Rows scrolling out of sight soften into the page's own ground at the edges.
-@@ -158,20 +230,36 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -158,20 +237,36 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
          let r = out.inner_rect;
          let off = out.state.clamped_offset().y;
          let room = (out.content_size.y - r.height()).max(0.0);
@@ -4374,7 +4461,7 @@ index dc7250f..51c0d12 100644
      // Infinite scroll on home: fetch the next shelves when nearing the bottom.
      if page == Page::Home {
          let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
-@@ -851,18 +939,30 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+@@ -851,18 +946,30 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
  // ------------------------------------------------------------------ home
  
  fn home(app: &mut App, ui: &mut Ui, now: f64) {
@@ -4411,7 +4498,66 @@ index dc7250f..51c0d12 100644
      // Apple's Home has no banner: its lead shelf is a run of portrait tiles, and every
      // shelf after it takes the shape its own cards ask for.
      let rows = Rows::new(app, now);
-@@ -1631,9 +1731,14 @@ fn page_wash(app: &App, ui: &mut Ui, id: &str) {
+@@ -1308,7 +1415,7 @@ fn browse_grid(app: &mut App, ui: &mut Ui, id: &str, title: &str, tiles: &[crate
+     }
+     let width = ui.available_width();
+     let cols = feed_columns(width, Shape::Wide).clamp(2, 5);
+-    let w = ((width - 10.0 * (cols - 1) as f32) / cols as f32).max(160.0);
++    let w = ((width - 10.0 * (cols - 1) as f32) / cols as f32).max(if crate::layout::portrait() { 100.0 } else { 160.0 });
+     let h = (w / 4.0).max(76.0);
+     let acts = &mut app.actions;
+     for (i, chunk) in tiles.chunks(cols).enumerate() {
+@@ -1472,19 +1579,37 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
+     if !tops.is_empty() {
+         ui.label(RichText::new("Top Results").font(theme::bold(24.0)));
+         ui.add_space(12.0);
+-        let tile = ((ui.available_width() - 24.0 * (tops.len() - 1) as f32) / tops.len() as f32).clamp(260.0, 460.0);
+-        ui.horizontal_top(|ui| {
+-            for (n, c) in tops.iter().enumerate() {
+-                if n > 0 {
+-                    ui.add_space(24.0);
++        if crate::layout::portrait() {
++            // Phone: tiles are as wide as the screen allows with the next one peeking in, in a
++            // shelf that slides sideways. A plain row of 260+ pt tiles ran past the right edge,
++            // could not be moved, and (egui widens a region to whatever overflows it) made every
++            // row below it, the Songs list included, wider than the screen.
++            let tile = (ui.available_width() * 0.86).clamp(250.0, 340.0);
++            h_scroll(ui, "s-tops", 0, tops.len(), tile, 12.0, |ui| {
++                ui.spacing_mut().item_spacing.x = 12.0;
++                for c in tops.iter() {
++                    let liked_it = match &c.target {
++                        Target::Song(t) => liked.contains(&t.id),
++                        _ => false,
++                    };
++                    top_tile(ui, c, tile, pick, liked_it, acts);
+                 }
+-                let liked_it = match &c.target {
+-                    Target::Song(t) => liked.contains(&t.id),
+-                    _ => false,
+-                };
+-                top_tile(ui, c, tile, pick, liked_it, acts);
+-            }
+-        });
++            });
++        } else {
++            let tile = ((ui.available_width() - 24.0 * (tops.len() - 1) as f32) / tops.len() as f32).clamp(260.0, 460.0);
++            ui.horizontal_top(|ui| {
++                for (n, c) in tops.iter().enumerate() {
++                    if n > 0 {
++                        ui.add_space(24.0);
++                    }
++                    let liked_it = match &c.target {
++                        Target::Song(t) => liked.contains(&t.id),
++                        _ => false,
++                    };
++                    top_tile(ui, c, tile, pick, liked_it, acts);
++                }
++            });
++        }
+     }
+     card_row_plain(ui, "s-artists", "Artists", &r.artists, acts);
+     card_row_plain(ui, "s-albums", "Albums", &r.albums, acts);
+@@ -1631,9 +1756,14 @@ fn page_wash(app: &App, ui: &mut Ui, id: &str) {
      // stands in for where the page begins.
      // Long enough to run past the fold: the fade spends itself across the whole top of
      // the window instead of ending on a line halfway down a short page.
@@ -4429,7 +4575,7 @@ index dc7250f..51c0d12 100644
  }
  
  fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
-@@ -1644,7 +1749,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1644,7 +1774,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      if app.opened(id).is_none() {
          // The wash of the page just left stays up while this one loads.
          page_wash(app, ui, id);
@@ -4438,7 +4584,7 @@ index dc7250f..51c0d12 100644
          return;
      }
      let rows = Rows::new(app, now);
-@@ -1680,13 +1785,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1680,13 +1810,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut start_select = false;
      let mut stop_select = false;
      ui.add_space(18.0);
@@ -4455,7 +4601,7 @@ index dc7250f..51c0d12 100644
          } else {
              // The last page's cover stays up until this one's has arrived, then dissolves into
              // it: a bare placeholder for a frame or two read as a flash between playlists.
-@@ -1695,11 +1800,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1695,11 +1825,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
          if let Some(s) = &sprite {
              widgets::paint_motion(ui, img, theme::card_radius() + 2.0, s);
          }
@@ -4470,7 +4616,7 @@ index dc7250f..51c0d12 100644
              // A logo the listener dropped on this release takes the name's place.
              let logo = crate::album_logo::has_logo(app.backend.data_dir(), id);
              if logo {
-@@ -1707,7 +1813,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1707,7 +1838,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                  let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
                  ui.add(egui::Image::new(&uri).max_height(64.0).max_width(ui.available_width().min(380.0)).fit_to_original_size(1.0));
              } else {
@@ -4479,7 +4625,7 @@ index dc7250f..51c0d12 100644
              }
              ui.add_space(4.0);
              if id != super::LIKED_MUSIC {
-@@ -1805,7 +1911,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1805,7 +1936,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                          let data_dir = app.backend.data_dir().to_owned();
                          let target_id = id.to_owned();
                          std::thread::spawn(move || {
@@ -4488,7 +4634,7 @@ index dc7250f..51c0d12 100644
                                  .set_title("Select PNG Title Logo")
                                  .add_filter("PNG Image", &["png"])
                                  .pick_file()
-@@ -1901,7 +2007,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
+@@ -1901,7 +2032,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
  /// has it.
  fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let Some(c) = app.apple_collections.get(url).cloned() else {
@@ -4497,7 +4643,7 @@ index dc7250f..51c0d12 100644
          return;
      };
      let is_album = c.kind == crate::model::AppleKind::Album;
-@@ -1913,19 +2019,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
+@@ -1913,19 +2044,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let sprite: Option<widgets::MotionSprite> = None;
      let target = Target::Apple { kind: c.kind, id: String::new(), url: url.to_owned(), title: c.title.clone(), artist: c.author.clone() };
      ui.add_space(18.0);
@@ -4523,7 +4669,45 @@ index dc7250f..51c0d12 100644
              if !c.author.is_empty() {
                  ui.add_space(6.0);
                  ui.label(RichText::new(&c.author).font(theme::regular(17.0)).color(theme::text_dim()));
-@@ -2479,16 +2586,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
+@@ -2227,9 +2359,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+     // Apple puts the newest release and the top songs side by side under the hero.
+     let full = ui.available_width();
+     let two = !a.albums.is_empty() && top.len() > 1;
+-    let col = if two { ((full - 34.0) / 2.0).max(300.0) } else { full };
++    // Phone: the newest release and the top songs stack instead of sitting side by side
++    // (two 300 pt columns were wider than the screen).
++    let phone = crate::layout::portrait();
++    let col = if phone || !two { full } else { ((full - 34.0) / 2.0).max(300.0) };
+     ui.add_space(if two { 30.0 } else { 46.0 });
+-    ui.horizontal_top(|ui| {
++    let mut top_block = |ui: &mut Ui| {
+         if two {
+             ui.vertical(|ui| {
+                 ui.set_max_width(col);
+@@ -2261,7 +2396,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+                 }
+             });
+         }
+-    });
++    };
++    if phone {
++        ui.vertical(&mut top_block);
++    } else {
++        ui.horizontal_top(&mut top_block);
++    }
+     card_row_plain(ui, "a-albums", "Albums & singles", &a.albums, acts);
+     card_row_plain(ui, "a-pl", "Featured on", &a.playlists, acts);
+     card_row_plain(ui, "a-sim", "Fans might also like", &a.similar, acts);
+@@ -2270,7 +2410,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+         let full = ui.available_width().min(820.0);
+         // A lettered artist's signature can't be the hero, so it signs the About
+         // section beside the prose the way a page signs itself off.
+-        let beside = drawn.then_some(signature.as_ref()).flatten();
++        let beside = if crate::layout::portrait() { None } else { drawn.then_some(signature.as_ref()).flatten() };
+         if let Some(tex) = beside {
+             ui.horizontal_top(|ui| {
+                 let sig_w = (full * 0.28).clamp(120.0, 210.0);
+@@ -2479,16 +2619,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
          ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
          return;
      }
@@ -4552,7 +4736,7 @@ index dc7250f..51c0d12 100644
      }
  }
  
-@@ -2751,18 +2866,19 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -2751,18 +2899,19 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
                  .color(theme::text_dim()),
          );
          ui.add_space(10.0);
@@ -4575,7 +4759,7 @@ index dc7250f..51c0d12 100644
          if pill(ui, "Play", Some(icon::PLAY), true).clicked() {
              app.actions.push(Action::Play(songs.clone(), 0));
          }
-@@ -2773,7 +2889,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -2773,7 +2922,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
              crate::downloads::sync_local_files();
              app.toast("Synced local music folder");
          }
@@ -4584,7 +4768,7 @@ index dc7250f..51c0d12 100644
              crate::downloads::open_folder();
          }
      });
-@@ -2880,16 +2996,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2880,16 +3029,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -4607,7 +4791,7 @@ index dc7250f..51c0d12 100644
              ui.add_space(4.0);
              ui.label(RichText::new("Saved in app").font(theme::regular(21.0)).color(theme::text()));
              let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
-@@ -3053,7 +3170,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
+@@ -3053,7 +3203,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
      ("Window", "Tray, swipes and frame rate"),
      ("Diagnostics", "Logs to help find a bug"),
      ("Storage", "Cache and space used"),
@@ -4615,7 +4799,7 @@ index dc7250f..51c0d12 100644
      ("About Seven", "Credits and thanks"),
  ];
  
-@@ -3179,7 +3295,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
+@@ -3179,7 +3328,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
      settings_artists(app, ui); // Signature
      settings_window(app, ui); // Window, Diagnostics
      settings_storage(app, ui);
@@ -4623,7 +4807,7 @@ index dc7250f..51c0d12 100644
      settings_credits(app, ui);
  }
  
-@@ -3208,7 +3323,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
+@@ -3208,7 +3356,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
          "Signature" => settings_artists(app, ui),
          "Window" | "Diagnostics" => settings_window(app, ui),
          "Storage" => settings_storage(app, ui),
@@ -4631,7 +4815,7 @@ index dc7250f..51c0d12 100644
          "About Seven" => settings_credits(app, ui),
          _ => {}
      }
-@@ -3339,11 +3453,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3339,11 +3486,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              ui.add_space(14.0);
              // The few numbers.
              let gap = 10.0;
@@ -4651,7 +4835,7 @@ index dc7250f..51c0d12 100644
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  if style == 1 || style == 2 {
                      super::shell::specular_rim(ui.painter(), r, 14.0, style, 1.0);
-@@ -3465,10 +3584,35 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+@@ -3465,10 +3617,35 @@ fn settings_credits(app: &App, ui: &mut Ui) {
                      ],
                  ];
                  let gap = ui.spacing().item_spacing.x;
@@ -4687,7 +4871,7 @@ index dc7250f..51c0d12 100644
                      let total: f32 = links.iter().map(|(l, _)| pill_width(ui, l)).sum::<f32>() + gap * (links.len() as f32 - 1.0);
                      ui.horizontal(|ui| {
                          ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-@@ -4027,15 +4171,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
+@@ -4027,15 +4204,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
      });
  }
  
@@ -4715,7 +4899,7 @@ index dc7250f..51c0d12 100644
          Err(e) => {
              log::warn!("backup failed: {e:#}");
              app.toast(crate::i18n::t("Couldn't save the backup. Try again."));
-@@ -4043,11 +4196,44 @@ fn save_backup(app: &mut App) {
+@@ -4043,11 +4229,44 @@ fn save_backup(app: &mut App) {
      }
  }
  
@@ -4764,7 +4948,7 @@ index dc7250f..51c0d12 100644
          Ok(b) => b,
          Err(e) => {
              log::warn!("restore: {e:#}");
-@@ -4056,8 +4242,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
+@@ -4056,8 +4275,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
          }
      };
      let ask = format!("{} {}\n\n{}", crate::i18n::t("Playlists in this backup:"), backup.playlists.len(), crate::i18n::t("Restore it and restart Seven?"));
@@ -4775,7 +4959,7 @@ index dc7250f..51c0d12 100644
          return;
      }
      match crate::backup::stage(app.backend.data_dir(), &backup) {
-@@ -4086,7 +4272,7 @@ fn settings_downloads(ui: &mut Ui) {
+@@ -4086,7 +4305,7 @@ fn settings_downloads(ui: &mut Ui) {
                  crate::downloads::pick_folder(ui.ctx());
              }
              ui.add_space(6.0);
@@ -4784,7 +4968,7 @@ index dc7250f..51c0d12 100644
                  crate::downloads::open_folder();
              }
          });
-@@ -4576,66 +4762,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4576,66 +4795,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -4851,7 +5035,7 @@ index dc7250f..51c0d12 100644
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -5197,7 +5323,6 @@ fn section_icon(title: &str) -> Option<char> {
+@@ -5197,7 +5356,6 @@ fn section_icon(title: &str) -> Option<char> {
          "Dynamic island" => icon::MUSIC,
          "Player appearance" => icon::DISC_3,
          "Window" => icon::MAXIMIZE_2,
@@ -4859,7 +5043,7 @@ index dc7250f..51c0d12 100644
          "Storage" => icon::FOLDER_OPEN,
          "Diagnostics" => icon::HISTORY,
          "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +5351,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +5384,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -4922,7 +5106,7 @@ index dc7250f..51c0d12 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +5410,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +5443,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -5334,7 +5518,7 @@ index 3b3cac7..ffd8d00 100644
      // Frames only while it fades in or out; in between it just waits.
      if (0.25..4.1).contains(&age) {
 diff --git a/src/ui/tabbar.rs b/src/ui/tabbar.rs
-index 0af8bdc..5d6e190 100644
+index 0af8bdc..9440d19 100644
 --- a/src/ui/tabbar.rs
 +++ b/src/ui/tabbar.rs
 @@ -25,8 +25,8 @@ use crate::theme;
@@ -5432,7 +5616,7 @@ index 0af8bdc..5d6e190 100644
              if matches!(app.page, Page::Search(_)) {
                  return;
              }
-@@ -157,7 +208,327 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
+@@ -157,7 +208,334 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
          .show(ctx, |ui| bar(app, ui, room));
      cards(app, ctx, pos2(at.x, bottom));
      logo(app, ctx, screen);
@@ -5455,7 +5639,7 @@ index 0af8bdc..5d6e190 100644
 +        .show(ctx, |ui| bottom_bar(app, ui, rect));
 +}
 +
-+/// Home's scroll as the bar follows it (iOS 26): reading on, the bar draws itself in to a
++/// A page's scroll as the bar follows it (iOS 26): reading on, the bar draws itself in to a
 +/// round button and the player comes down beside it; turning back brings both out again.
 +#[derive(Clone, Copy, Default)]
 +struct Follow {
@@ -5463,15 +5647,22 @@ index 0af8bdc..5d6e190 100644
 +    last: Option<f32>,
 +    run: f32,
 +    drawn_in: bool,
++    /// Which page the offset belongs to: a new page starts the count again.
++    page: u64,
 +}
 +
-+/// Called by the page every frame with its scroll offset and the most it can be.
-+pub fn follow_scroll(ctx: &egui::Context, home: bool, offset: f32, max: f32) {
++/// Called by the page every frame with a key for the page, its scroll offset and the most it
++/// can be. Every page follows its scroll, not only Home.
++pub fn follow_scroll(ctx: &egui::Context, page: u64, offset: f32, max: f32) {
 +    let id = egui::Id::new("bar-follow");
 +    let mut f = ctx.data(|d| d.get_temp::<Follow>(id)).unwrap_or_default();
++    if f.page != page {
++        // Another page: its offset says nothing about the last one's, and its bar starts out.
++        f = Follow { page, ..Default::default() };
++    }
 +    // The stretch past either end is not reading.
 +    let y = offset.clamp(0.0, max.max(0.0));
-+    if !home || y < 8.0 {
++    if y < 8.0 {
 +        (f.run, f.drawn_in) = (0.0, false);
 +    } else {
 +        let d = y - f.last.unwrap_or(y);
@@ -5485,7 +5676,7 @@ index 0af8bdc..5d6e190 100644
 +            f.drawn_in = false;
 +        }
 +    }
-+    f.last = home.then_some(y);
++    f.last = Some(y);
 +    ctx.data_mut(|d| d.insert_temp(id, f));
 +}
 +
@@ -5761,7 +5952,7 @@ index 0af8bdc..5d6e190 100644
  }
  
  /// The mark, flat at the window's bottom left beside the player; a tap opens Settings at its About Seven card.
-@@ -194,137 +565,6 @@ fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
+@@ -194,137 +572,6 @@ fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
      });
  }
  
@@ -5899,7 +6090,7 @@ index 0af8bdc..5d6e190 100644
  /// What sat at the foot of the sidebar: the update card and the transfer's progress.
  fn cards(app: &mut App, ctx: &egui::Context, bar_at: egui::Pos2) {
      let ready = app.updater.as_ref().and_then(|u| match u.state() {
-@@ -530,6 +770,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
+@@ -530,6 +777,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
      (Rect::from_min_size(pos2(cell.left(), top + rel), cell.size()), lift)
  }
  
@@ -5918,7 +6109,7 @@ index 0af8bdc..5d6e190 100644
  /// A soft shadow under a row that is picked up.
  fn lift_shadow(ui: &Ui, cover: Rect, radius: f32, lift: f32) {
      if lift > 0.0 {
-@@ -567,25 +819,27 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -567,25 +826,27 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let tab_at = |y: f32| ((y - oy - PAD) / SLOT).floor().clamp(0.0, 3.0) as usize;
      let pointer = ui.input(|i| i.pointer.latest_pos());
      let pressed = resp.is_pointer_button_down_on();
@@ -5953,7 +6144,7 @@ index 0af8bdc..5d6e190 100644
      let (start_secs, end_secs) = if down { (back_secs, front_secs) } else { (front_secs, back_secs) };
      let start = glide(&ctx, "tab-bar-start", target, start_secs);
      let end = glide(&ctx, "tab-bar-end", target, end_secs);
-@@ -636,8 +890,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -636,8 +897,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
          let _ = resp.clone().on_hover_text(crate::i18n::t(TABS[tab_at(p.y)].name));
      }
      // A tap opens the tab under it; a drag opens the one it is let go on.
@@ -5964,7 +6155,7 @@ index 0af8bdc..5d6e190 100644
              let tab = tab_at(p.y);
              if tab == 3 {
                  // Settings always opens at its home, at its top, wherever it was left.
-@@ -664,6 +919,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -664,6 +926,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let mut play_song: Option<crate::model::Track> = None;
      let mut pin_open: Option<crate::model::Target> = None;
      let mut open_target: Option<Page> = None;
@@ -5973,7 +6164,7 @@ index 0af8bdc..5d6e190 100644
      // A row picked up to be moved, and a move that was just let go.
      let carry_id = egui::Id::new("rail-carry");
      let mut carry: Option<Carry> = ctx.data(|d| d.get_temp::<Option<Carry>>(carry_id)).flatten();
-@@ -715,7 +972,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -715,7 +979,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  // pinned song, a playlist): any row can be carried past any other.
                  let top = ui.cursor().top();
                  for (i, row) in items.iter().enumerate() {
@@ -5984,7 +6175,7 @@ index 0af8bdc..5d6e190 100644
                      if !ui.is_rect_visible(cell) {
                          continue;
                      }
-@@ -766,6 +1025,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -766,6 +1032,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                              }
                              ui.close();
                          }
@@ -5999,7 +6190,7 @@ index 0af8bdc..5d6e190 100644
                      });
                      if resp.clicked() {
                          match &row.kind {
-@@ -777,6 +1044,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -777,6 +1051,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  }
              });
      });

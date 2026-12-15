@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 15 Des 2026 (sesi A71)
+Terakhir diperbarui: 15 Des 2026 (sesi A74)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -666,3 +666,32 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - Catatan: pertanyaan A70 (jalur latar mana yang dibulatkan) tidak jadi dikerjakan. Bila nanti mau sudut bulat tembus sungguhan, itu butuh tiap jalur latar player dibulatkan sendiri (shader `art_bg.paint`, `paint_grid`, scrim, `paint_cover_fill`/`faded_cover`, klip video, `rect_filled`).
 - Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik), kurung seimbang. Belum dikompil. Risiko build sangat rendah (hanya penghapusan; `page_ground` dan `Color32` masih dipakai di tempat lain).
 - [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A72 (15 Des 2026): Search portrait: Top Results tak bisa digeser, daftar lagu terpotong
+- Laporan user (+screenshot Search "akad", +rekaman layar): baris Top Results tidak bisa digeser ke samping; daftar lagu (Songs) terpotong di kanan (judul panjang dan durasi); minta bagian lain yang terpotong di portrait ikut disesuaikan.
+- Penyebab (satu akar): `pages.rs::search` menaruh Top Results di `ui.horizontal_top` biasa dengan tile minimal 260 pt x sampai 3 tile (> lebar HP 360 pt). Baris itu tidak punya scroll, dan egui melebarkan `max_rect` region ke apa pun yang meluber, jadi SEMUA baris di bawahnya (Songs, dst.) ikut dihitung selebar baris itu dan terpotong di tepi layar.
+- [x] `pages.rs::search`: di portrait Top Results = `h_scroll("s-tops")` (geser jari, bukan panah), lebar tile 86% lebar halaman (250..340 pt) supaya tile berikutnya mengintip, jarak 12 pt. Desktop/landscape tetap baris lama.
+- [x] Artist page (`pages.rs::artist`): "Latest Release" dan "Top songs" berdampingan butuh 2 x 300 pt (meluber di HP); di portrait kini ditumpuk (release dulu, lalu Top songs). Tanda tangan artis di samping bio (min 220 + 120 + 32 pt) dimatikan di portrait (bio saja).
+- [x] `browse_grid` (kategori Search kosong): lebar minimal brick 160 -> 100 pt di portrait supaya tidak melebihi layar sempit.
+- Tidak diubah: rak lain sudah `h_scroll`/kolom pas lebar (`card_row_shape`, `feed_tile`, grid portrait 2 kolom).
+- Tidak jelas: di screenshot, baris di bawah chip "Online/In Library" hanya menampilkan teks tanpa sampul/judul rak; kemungkinan akibat tile yang meluber di atas, belum tentu. Bila setelah build masih begitu, kirim screenshot lagi.
+- Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik). Belum dikompil/diuji di HP. Risiko build: `ui.vertical(&mut top_block)` / `ui.horizontal_top(&mut top_block)` dengan closure `FnMut` yang menangkap `acts`, `rows`, `app.liked` (sama seperti sebelum dibungkus; tidak dipakai lagi setelah if/else).
+- [ ] User: ganti `android.patch` + `progress-android.md`, push, pasang, cari "akad" di portrait: geser Top Results, cek daftar Songs, buka halaman artis.
+
+### Sesi A73 (15 Des 2026): tab bar dan mini player menyusut saat scroll di SEMUA halaman
+- Permintaan user: animasi tab bar + mini player (A58) jangan hanya di Home, tapi di semua tempat.
+- [x] `tabbar.rs::follow_scroll(ctx, page, offset, max)`: parameter `home: bool` diganti kunci halaman (`u64`); tidak ada lagi syarat Home. `Follow` punya field `page`: begitu halaman berganti, hitungan dimulai dari awal (`last`, `run`, `drawn_in` direset), supaya offset halaman lama tidak dianggap gerak scroll di halaman baru dan bar langsung keluar penuh di halaman baru.
+- [x] `pages.rs::page`: memanggil `follow_scroll` dengan hash `Page` (tiap album/pencarian/playlist = kunci sendiri) untuk SEMUA halaman. Aturan geser tidak berubah: arah > 24 pt, kembali ke atas (offset < 8) = bar keluar, tarikan lewat ujung tidak dihitung, tap lingkaran membuka bar.
+- Tidak diubah: `drawn_in_bar`, `shell::compact_player`, animasi 0,28 dtk.
+- Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik), kurung seimbang. Belum dikompil/diuji di HP. Risiko build rendah (`Page: Hash` sudah diturunkan; `DefaultHasher` dari std).
+- Risiko tampilan: halaman dengan daftar pendek yang bisa di-scroll sedikit akan ikut menyusutkan bar saat digeser > 24 pt; halaman yang tidak bisa di-scroll tidak terpengaruh.
+- [ ] User: ganti `android.patch` + `progress-android.md`, pasang, scroll Library, Search, Settings, album/playlist, artis: bar menyusut saat scroll turun, kembali saat scroll naik atau pindah halaman.
+
+### Sesi A74 (15 Des 2026): "You're offline" / "You're back online" muncul tiap kembali dari aplikasi lain
+- Laporan user: pindah ke aplikasi lain lalu kembali, selalu muncul "You're offline" lalu "You're back online", seolah internet app putus saat ditinggal.
+- Penyebab (dugaan kuat dari kode, belum dibuktikan di HP): `offline.rs` punya thread `net-watch` yang tiap beberapa detik membuka TCP ke 1.1.1.1/8.8.8.8/9.9.9.9 (timeout 1,2 dtk) dan menyatakan offline setelah 2 kegagalan berturut-turut. Saat app di belakang, proses bisa dibekukan/jaringannya dibatasi Android (apalagi bila musik tidak sedang diputar: `SevenService` hanya jalan saat `playing`); begitu kembali, jaringan butuh beberapa detik, dua cek pertama gagal, jadi dinyatakan offline (dan `switch_to_downloads` ikut mengalihkan putaran ke unduhan), lalu cek berikutnya lolos = "back online".
+- [x] `offline.rs`: thread `net-watch` kini (1) mengenali kembalinya app ke depan (`in_front()` = `layout::drawing()` di Android, selalu true di desktop) dan lap yang terlalu lama (> 20 dtk = proses dibekukan), lalu memberi masa tenang `SETTLE` 12 dtk: selama itu kegagalan tidak dihitung sebagai offline dan timeout TCP dinaikkan 1,2 -> 2,5 dtk; (2) tidak pernah menyatakan offline selagi jendela tidak di depan (tidak ada yang melihat); (3) sisanya sama: dua kegagalan berturut-turut = offline. Gangguan sungguhan tetap diumumkan, paling lambat ~12 dtk setelah kembali ke depan. `reachable` menerima timeout.
+- Tidak diubah: `SevenService.java` (foreground service + wake/wifi lock hanya saat musik main), tampilan notifikasi, tombol Retry.
+- Belum dikompil/diuji di HP. Diuji `git apply` di atas base-src + seven.patch (pohon hasil identik). Risiko build rendah (`Instant`, cfg `android`).
+- Bila setelah build notif masih muncul tiap kembali, atau data benar-benar tidak termuat (bukan hanya notif): kemungkinan jaringan app memang dicegat Android saat musik tidak main. Langkah berikut: biarkan `SevenService` (foreground + `WifiLock`) hidup juga saat app dibuka tanpa musik, atau minta user mengecualikan Seven dari pembatasan baterai.
+- [ ] User: ganti `android.patch` + `progress-android.md`, pasang, tinggalkan app 30 detik sampai beberapa menit (musik main dan musik jeda), kembali: notifikasi offline tidak boleh muncul.
