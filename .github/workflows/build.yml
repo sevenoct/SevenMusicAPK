@@ -227,7 +227,7 @@ jobs:
           # (widget-dex, added in the "Add the home screen widgets" step). MediaBridge stays in
           # media.dex and reaches SevenWidget through the app's class loader at run time.
           mkdir -p jbuild/widget-classes jbuild/widget-dex
-          javac --release 8 -classpath "$ANDROID_JAR" -d jbuild/widget-classes mine/SevenWidget.java mine/SevenWidgetWide.java mine/SevenWidgetSmall.java mine/SevenService.java
+          javac --release 8 -classpath "$ANDROID_JAR" -d jbuild/widget-classes mine/SevenWidget.java mine/SevenWidgetWide.java mine/SevenWidgetSmall.java mine/SevenService.java mine/PickerActivity.java
           "$D8" --release --min-api 26 --lib "$ANDROID_JAR" --output jbuild/widget-dex $(find jbuild/widget-classes -name '*.class')
           javac --release 8 -classpath "$ANDROID_JAR:jbuild/widget-classes" -d jbuild/classes mine/MediaBridge.java
           "$D8" --release --min-api 26 --lib "$ANDROID_JAR" --classpath jbuild/widget-classes --output jbuild $(find jbuild/classes -name '*.class')
@@ -279,6 +279,8 @@ jobs:
           # The playback service (SevenService.java) and what it needs: it keeps the app's
           # network while music plays with the app out of sight.
           add += '<service android:name="my.sevenboy.seven.SevenService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>'
+          # The see-through screen that hosts Android's file picker (PickerActivity.java).
+          add += '<activity android:name="my.sevenboy.seven.PickerActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"/>'
           perms = ''.join('<uses-permission android:name="android.permission.%s"/>' % p
                           for p in ('FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'WAKE_LOCK'))
           assert '</application>' in m and '<application' in m
@@ -300,7 +302,7 @@ jobs:
             keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
           "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$APKDIR/SevenMusic-widgets.apk" widget-aligned.apk
-          "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APKDIR/SevenMusic-widgets.apk" | grep -E "receiver|hasCode|SevenWidget|service|SevenService" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APKDIR/SevenMusic-widgets.apk" | grep -E "receiver|hasCode|SevenWidget|service|SevenService|PickerActivity" | tee -a "$GITHUB_STEP_SUMMARY"
           ls -la "$APKDIR"
 
       - name: Name the APK
