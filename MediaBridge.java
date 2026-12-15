@@ -135,6 +135,33 @@ public class MediaBridge {
         }
     }
 
+    /** Opens the file picker (see PickerActivity); false where this build has none. */
+    public boolean pick(String mode, String name, String file) {
+        if (activity == null) return false;
+        try {
+            PickerActivity.result = null;
+            Intent i = new Intent(activity, PickerActivity.class);
+            i.putExtra("mode", mode);
+            i.putExtra("name", name);
+            i.putExtra("file", file);
+            activity.startActivity(i);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** The picker's answer, once; null while it is still up. */
+    public String takePick() {
+        try {
+            String r = PickerActivity.result;
+            if (r != null) PickerActivity.result = null;
+            return r;
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
     /** The text chosen with Paste, once; null if none. */
     public String takePaste() {
         String p = pasted;
@@ -174,6 +201,60 @@ public class MediaBridge {
         if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
         session.setMetadata(m.build());
         post();
+    }
+
+    /** Which fade is the newest: an older one that gets cancelled must not have the last word. */
+    private int barTurn;
+    private android.os.CancellationSignal barCancel;
+
+    /**
+     * Fades the status bar and the navigation bar (with its home bar) out or back in, instead
+     * of the system's slide. False where the system cannot (before Android 11).
+     */
+    public boolean bars(final boolean hidden) {
+        if (Build.VERSION.SDK_INT < 30 || activity == null) return false;
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                fadeBars(hidden);
+            }
+        });
+        return true;
+    }
+
+    private void fadeBars(final boolean hidden) {
+        final android.view.WindowInsetsController control = activity.getWindow().getDecorView().getWindowInsetsController();
+        if (control == null) return;
+        final int turn = ++barTurn;
+        if (barCancel != null) barCancel.cancel();
+        barCancel = new android.os.CancellationSignal();
+        control.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        final int types = android.view.WindowInsets.Type.systemBars();
+        control.controlWindowInsetsAnimation(types, 350, null, barCancel, new android.view.WindowInsetsAnimationControlListener() {
+            @Override public void onReady(final android.view.WindowInsetsAnimationController bars, int ready) {
+                android.animation.ValueAnimator fade = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                fade.setDuration(350);
+                fade.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+                    @Override public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                        if (bars.isCancelled() || bars.isFinished()) return;
+                        float t = (Float) a.getAnimatedValue();
+                        // The bars stand in their place all along; only their strength changes.
+                        bars.setInsetsAndAlpha(bars.getShownStateInsets(), hidden ? 1f - t : t, t);
+                        if (t >= 1f) bars.finish(!hidden);
+                    }
+                });
+                fade.start();
+            }
+
+            @Override public void onFinished(android.view.WindowInsetsAnimationController bars) {
+            }
+
+            @Override public void onCancelled(android.view.WindowInsetsAnimationController bars) {
+                // Refused or interrupted: the plain way, unless a newer fade has taken over.
+                if (turn != barTurn) return;
+                if (hidden) control.hide(types);
+                else control.show(types);
+            }
+        });
     }
 
     /** Play state and position (milliseconds); Android moves the bar along by itself. */

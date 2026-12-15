@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 13 Des 2026 (sesi A45)
+Terakhir diperbarui: 13 Des 2026 (sesi A60)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -464,4 +464,106 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - Permintaan user: penyebab asli sudah ditangani (A44), jadi perubahan A42 di `offline.rs` dibatalkan. Notif offline/online kembali seperti semula (tanpa tunda 5 dtk).
 - Catatan: setelah jeda > 10 menit atau tanpa musik, Android masih bisa membatasi jaringan di belakang; bila notif "online lagi" muncul lagi saat itu, A42 bisa dipasang kembali.
 - [ ] User: ganti `android.patch` + `progress-android.md` (berkas A44 lain tetap dipakai).
+
+### Sesi A46 (14 Des 2026): player istirahat lewat tap, scroll lirik tanpa bangun, bar sistem memudar
+- Permintaan user (+video referensi). Portrait:
+- [x] Swipe next/prev di player penuh dibuang (mini player tetap).
+- [x] `phone.rs::rest`: istirahat otomatis 4 dtk, atau langsung lewat tap di luar tombol dan baris lirik. Lirik hidup: tombol + status/nav bar memudar. Lirik mati / Up Next: hanya status/nav bar. Saat istirahat, scroll dan pilih baris tidak membangunkan; tap di tempat lain membangunkan.
+- [x] `karaoke.rs`: lirik tersinkron kini bisa di-drag dengan jari (dengan luncuran); sebelumnya hanya mendengar wheel.
+- [x] `MediaBridge.bars` + `media::fade_bars`: status bar dan home bar memudar (WindowInsetsController, Android 11+); di bawah itu atau bila ditolak, cara lama.
+- Java diuji compile terhadap stub; Rust belum dikompil; belum diuji di HP.
+- [ ] User: ganti `android.patch`, `MediaBridge.java`, `progress-android.md`.
+
+### Sesi A47 (14 Des 2026): logo Home diam saat halaman ditarik
+- Laporan user (+video): saat ditarik ke bawah, logo ikut turun sedangkan avatar diam.
+- [x] `hero.rs::compact`: posisi logo dibatasi tidak lebih rendah dari posisi diamnya (`content_rect().top() + 14`). Saat di-scroll ke atas tetap ikut naik seperti sebelumnya.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md` (`MediaBridge.java` dari A46 tetap dipakai).
+
+### Sesi A48 (14 Des 2026): scroll vertikal tertahan di rak geser samping
+- Laporan user (+video): drag ke bawah yang mulai di rak geser samping (Home, hasil Search) malah tertahan / bergeser ke samping.
+- Penyebab: `ScrollArea::horizontal` mengambil semua drag yang mulai di atasnya, sehingga halaman tidak menerima drag.
+- [x] `widgets.rs::h_scroll`: drag bawaan egui dimatikan; `finger_slide` menunggu gerak 8 pt, hanya bergeser bila dominan horizontal (dengan luncuran); selain itu halaman yang scroll.
+- [x] `mod.rs`: menyimpan `shelves-end` agar jari di mini player / tab bar tidak menggeser rak di bawahnya.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A49 (14 Des 2026): ajakan Listen together di halaman Account
+- Ide user: di bawah halaman Account ada ajakan dan tombol menuju Listen together.
+- [x] `pages.rs::settings_account`: di bawah kartu akun, teks "Wanna listen together with someone?" + tombol "Listen Together" yang langsung membuka room. Tidak muncul saat mencari di Settings.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A50 (14 Des 2026): ukuran tab bar dan pill ala iOS 26
+- Permintaan user (+referensi): ukuran tab bar dan pill seperti referensi; gaya liquid glass tetap.
+- [x] `tabbar.rs` (portrait): tinggi bar 58 -> 62 dp, pill 44 -> 54 dp dengan jarak 4 dp ke tepi di semua sisi (dulu 7 atas/bawah, 10 samping). Lebar bar, ikon, warna, dan efek tidak diubah; tidak menambah label.
+- Mini player otomatis naik 4 dp.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A51 (14 Des 2026): rak tidak bisa digeser ke samping (bug dari A48)
+- Laporan user: setelah A48, rak tidak bisa di-scroll ke samping.
+- Pendekatan A48 (drag egui dimatikan + gerak manual) dibuang; penyebab pasti di app tidak ditemukan.
+- [x] `widgets.rs::h_scroll`: geser samping kembali memakai drag bawaan egui. Bila arah jari atas/bawah, `finger_slide` meneruskannya ke halaman (`scroll_with_delta`, dengan luncuran) dan menahan rak. `shelves-end` di `mod.rs` dibuang.
+- Diuji dengan simulasi sentuhan di egui 0.37.0 (rustc 1.97, di luar app): samping menggeser rak, atas/bawah dari rak menggulir halaman. Belum dikompil/diuji di app dan HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A52 (14 Des 2026): tap artwork kecil mematikan lirik
+- Permintaan user: saat lirik hidup, tap artwork langsung ke mode tanpa lirik; tombol lirik di bawah tidak diubah.
+- [x] `phone.rs` (portrait): sleeve kecil di kiri atas kini bisa diketuk (`NpTab::Lyrics` -> `NpTab::Art`), juga saat player sedang istirahat.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A53 (14 Des 2026): tap logo Home membuka About Seven
+- Permintaan user: logo kiri atas diketuk -> halaman About Seven.
+- [x] `hero.rs::compact`: logo bisa diketuk (area 56 dp), membuka Settings di grup About Seven, sama seperti logo di rail landscape.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A54 (14 Des 2026): ikon Settings terlalu besar
+- Laporan user: ikon tab tidak sama besar.
+- [x] `tabbar.rs`: ukuran ikon Settings 24 -> 16,5. Gambar gear mengisi 0,92 kotaknya (lainnya 0,62), sehingga tampak ~22 dp dibanding ~14-15 dp. Berlaku juga di rail landscape.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A55 (14 Des 2026): scroll atas/bawah dari rak tersendat
+- Laporan user: menggulir halaman dari area rak tidak lancar.
+- Penyebab (dibuktikan lewat simulasi egui 0.37.0): `scroll_with_delta` memakai animasi, tiap frame memulai ulang sehingga halaman tertinggal (46 pt saat jari sudah 120 pt).
+- [x] `widgets.rs::finger_slide`: pakai `scroll_with_delta_animation(.., ScrollAnimation::none())`; halaman kini mengikuti jari 10 pt per frame (tertinggal 1 frame).
+- Belum dikompil/diuji di app dan HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A56 (15 Des 2026): ikon tab diperbesar setara Settings lama
+- Permintaan user: ikon tab kekecilan; samakan dengan ukuran Settings yang besar sebelumnya.
+- [x] `tabbar.rs`: Home 33, Search 33, Library 32, Settings 23 (gambar tampak sekitar 20-21 pt, dulu 14-15 pt). Berlaku juga di rail landscape.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A57 (15 Des 2026): nama artis di player membuka halaman artis
+- Permintaan user: nama artis bisa diketuk saat lirik hidup dan mati.
+- [x] `phone.rs`: tap nama artis menutup player dan membuka halaman artis (bila lebih dari satu, yang diketuk). Tidak memicu istirahat player. Lagu tanpa id artis tidak bisa diketuk.
+- Belum dikompil/diuji di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A58 (15 Des 2026): tab bar dan mini player menyusut saat Home di-scroll (ala iOS 26)
+- Permintaan user (+video referensi): scroll Home ke bawah -> tab bar jadi tombol bulat di kiri, mini player turun ke barisnya; scroll ke atas -> keduanya kembali.
+- [x] `tabbar.rs`: `follow_scroll` (dipanggil `pages.rs` tiap frame; hanya Home; arah scroll > 24 pt, tarikan lewat ujung tidak dihitung) dan `drawn_in` (animasi 0,28 dtk). `drawn_in_bar`: bar mengecil ke lingkaran setinggi mini player, ikon tab terbuka pindah ke tengah, lainnya memudar; tap lingkaran membuka kembali.
+- [x] `shell.rs::compact_player`: mini player turun ke baris yang sama di samping lingkaran dan menyempit. Tinggi area halaman tidak berubah (tidak ada reflow).
+- Diperiksa: seluruh app lolos `cargo check` di host (rustc 1.97, dengan stub untuk modul Android). Gerakannya belum dilihat di HP.
+- [ ] User: ganti `android.patch` + `progress-android.md`.
+
+### Sesi A59 (15 Des 2026): Backup & restore berfungsi di Android
+- Laporan user: tombol Backup & restore tidak berfungsi.
+- Penyebab: `android/filedialog.rs` hanya kerangka yang selalu menjawab "tidak ada file dipilih" (menunggu "stage 5"). Pemilih Android (SAF) tidak bisa dipanggil sinkron (memblokir thread native menahan siklus hidup -> ANR) dan hasilnya hanya sampai lewat `onActivityResult`.
+- [x] Baru `PickerActivity.java` (layar transparan yang membuka ACTION_CREATE_DOCUMENT / OPEN_DOCUMENT; menyalin file dari/ke cache) + didaftarkan di manifest dan di-compile oleh `build.yml` (langkah widget, bersama `SevenService`).
+- [x] `MediaBridge.java`: `pick` dan `takePick`. Sekaligus memuat `bars()` (fade bar sistem A46) yang ternyata belum ada di repo.
+- [x] Rust: `filedialog::{Job, begin, finished, pending}`, `media::{start_picker, picker_result}`; `pages.rs`: Save backup menulis berkas sementara lalu menyimpannya ke tempat pilihan; Restore memilih berkas, lalu `restore_from` seperti sebelumnya (tanpa dialog konfirmasi, sama seperti sebelumnya di Android). `picked` dipanggil tiap frame dari `mod.rs`.
+- Pemilih lain (folder unduhan, unggah musik, foto profil, simpan kartu recap/lirik) masih kosong; bisa memakai jalur yang sama.
+- Hanya ada di APK hasil langkah widget. Diperiksa: `cargo check` host lolos, Java di-compile terhadap stub. Belum diuji di HP.
+- [ ] User: tambah `PickerActivity.java` (root); ganti `MediaBridge.java`, `.github/workflows/build.yml`, `android.patch`, `progress-android.md`.
+
+### Sesi A60 (15 Des 2026): romanisasi dan terjemahan lirik mati secara default
+- [x] `mod.rs`: `show_roman` dan `show_trans` default false bila belum pernah disimpan. Pilihan yang sudah tersimpan di HP tidak diubah.
+- Belum dikompil (perubahan satu baris).
+- [ ] User: ganti `android.patch` + `progress-android.md`.
 
