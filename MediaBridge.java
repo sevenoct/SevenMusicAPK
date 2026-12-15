@@ -43,6 +43,8 @@ public class MediaBridge {
     private Bitmap art = null;
     private boolean playing = false;
     private long positionMs = 0;
+    /** When positionMs was true (elapsedRealtime): a state rebuilt later must carry on from the real place. */
+    private long positionAt = 0;
     /** The newest position asked for with the seek bar (milliseconds); -1 when none is waiting. */
     private volatile long seekMs = -1;
     /** Repeat mode: 0 off, 1 all, 2 one. */
@@ -69,6 +71,7 @@ public class MediaBridge {
                 events.add(7);
                 // The bar follows the finger at once; the player's own state corrects it later.
                 positionMs = Math.max(0, pos);
+                positionAt = android.os.SystemClock.elapsedRealtime();
                 publishState();
             }
             @Override public void onCustomAction(String action, android.os.Bundle extras) {
@@ -220,6 +223,19 @@ public class MediaBridge {
         return e == null ? 0 : e.intValue();
     }
 
+    /** A short system toast, for answers to buttons pressed on the card while the app is out of sight. */
+    public void say(final String text) {
+        if (activity == null) return;
+        activity.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     /** The position the seek bar was moved to, in milliseconds, once; -1 when none. */
     public long takeSeek() {
         long m = seekMs;
@@ -244,6 +260,11 @@ public class MediaBridge {
             SevenWidget.track(activity, title, artist, artPath);
         } catch (Throwable ignored) {
         }
+        publishMetadata();
+        post();
+    }
+
+    private void publishMetadata() {
         if (session == null) return;
         MediaMetadata.Builder m = new MediaMetadata.Builder();
         m.putString(MediaMetadata.METADATA_KEY_TITLE, title);
@@ -252,6 +273,16 @@ public class MediaBridge {
         if (durationMs > 0) m.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs);
         if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
         session.setMetadata(m.build());
+    }
+
+    /**
+     * The song's real length once the player knows it (a listing often has none, and without a
+     * length the system draws a dead seek bar).
+     */
+    public void duration(long ms) {
+        if (ms <= 0 || ms == durationMs) return;
+        durationMs = ms;
+        publishMetadata();
         post();
     }
 
@@ -313,6 +344,7 @@ public class MediaBridge {
     public void state(boolean isPlaying, long position) {
         playing = isPlaying;
         positionMs = position;
+        positionAt = android.os.SystemClock.elapsedRealtime();
         try {
             SevenWidget.playing(activity, isPlaying);
         } catch (Throwable ignored) {
@@ -329,7 +361,15 @@ public class MediaBridge {
                 | PlaybackState.ACTION_SEEK_TO;
         PlaybackState.Builder b = new PlaybackState.Builder();
         b.setActions(actions);
-        b.setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, positionMs, playing ? 1.0f : 0.0f);
+        // The last position reported is old by now while the song plays on (the player reports
+        // only jumps, the system moves the bar by itself): rebuilding the state for a favourite
+        // or repeat change must not send the bar back to it.
+        long now = positionMs;
+        if (playing) {
+            now += android.os.SystemClock.elapsedRealtime() - positionAt;
+            if (durationMs > 0) now = Math.min(now, durationMs);
+        }
+        b.setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, now, playing ? 1.0f : 0.0f);
         int repeatIcon = repeatIcon();
         if (repeatIcon != 0) b.addCustomAction("repeat", repeatLabel(), repeatIcon);
         int likeIcon = likeIcon();

@@ -1,6 +1,6 @@
 # Progress: Seven untuk Android (handoff untuk Claude)
 
-Terakhir diperbarui: 15 Des 2026 (sesi A76)
+Terakhir diperbarui: 15 Des 2026 (sesi A79)
 Bahasa user: Indonesia, santai. Balas dalam bahasa Indonesia. SEMUA teks di app (label, tombol, pesan, setting, komentar kode baru) wajib FULL ENGLISH.
 File ini KHUSUS proyek Android. Proyek Windows punya file progress sendiri (`progress-bitchord-mochy.md`, repo lain). Jangan dicampur: chat tentang Android memakai file ini, chat tentang Windows memakai file Windows.
 
@@ -714,3 +714,25 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - Diperiksa, tidak diubah (muat di ~330 pt): baris header album/playlist (circle 44 + pill Play), baris playlist Library (shuffle + Play + Select + cari), `setting_row` (sudah menumpuk kontrol di portrait).
 - Belum dikompil/diuji di HP (tanpa dependensi di sini). `git apply` di atas base-src + seven.patch: pohon identik. Risiko build rendah: `col_plays: Option<&String>` di `match`, closure `line` di About.
 - [ ] User: ganti `android.patch` + `progress-android.md` (MediaBridge.java, ikon `ic_n_*`, build.yml dari A75 tetap), push, pasang. Cek Search "billy" (plays tak menimpa durasi), Library > Uploads, Local, About (tombol kredit). Bila masih ada yang kepotong, kirim screenshot halamannya.
+
+### Sesi A77 (15 Des 2026): seek bar kartu notifikasi mati, bintang tidak berubah
+- Laporan user (+screenshot kartu di layar kunci): kartu menampilkan repeat, prev, pause, next, bintang, tapi seek bar mati (garis rata, tidak bisa digeser) dan bintang dipencet tidak mengubah apa pun.
+- Penyebab seek bar (dugaan kuat): `Media::set_track` mengirim `track.duration` dari daftar (sering `None` untuk hasil Search), jadi `METADATA_KEY_DURATION` tidak diisi dan sistem menggambar bar tak aktif.
+- [x] `media.rs`: `Media::set_length(Option<Duration>)` dipanggil tiap frame dari `ui/mod.rs` (`audio.status.duration()`), mengirim panjang lagu SEBENARNYA ke Java hanya saat berubah (direset tiap `set_track`). `MediaBridge.java`: `duration(long ms)` memperbarui metadata + notifikasi; metadata dipisah ke `publishMetadata()`.
+- Bintang: jalur kode tidak berubah (event 6 -> `MediaControlEvent::Like` -> `Action::Like`). `Action::Like` MENOLAK bila `!logged_in` (hanya toast "Sign in to like songs" di dalam app, tak terlihat dari kartu). Belum ada bukti penyebabnya; perlu jawaban user: apakah bintang di player app bekerja dan apakah sudah login Google di build ini.
+- Belum dikompil/diuji di HP. `git apply` di atas base-src + seven.patch: pohon identik; Java hanya cek sintaks.
+- [ ] User: ganti `android.patch`, `MediaBridge.java`, `progress-android.md`; ikon dan `build.yml` tetap. Tes: putar lagu hasil Search, cek seek bar di kartu (bisa digeser, posisi mengikuti). Jawab soal bintang (login + bintang di app).
+
+### Sesi A78 (15 Des 2026): bintang di kartu notifikasi masih tidak berubah
+- Laporan user: seek bar kini muncul dan bisa digeser (muncul setelah ganti-ganti lagu), tetapi bintang favorit dipencet tetap tidak berubah. User belum menjawab: sudah login Google? bintang di app bekerja?
+- Penelusuran kode: jalur bintang kartu = event 6 -> `MediaControlEvent::Like` -> `Action::Like`, sama dengan bintang di player app; tak ditemukan bug. Satu-satunya penolakan diam-diam: `Action::Like` return bila `!logged_in` (toast hanya di dalam app).
+- [x] Alat diagnosis: `MediaBridge.say(String)` (Toast sistem) + `media::say`. `responses.rs` Like: bila belum login, toast "Sign in to like songs" muncul dari kartu. Jadi: toast muncul = belum login; tidak ada toast tapi bintang tetap = event/pembaruan ikon tak sampai (kirim info + versi Android/HP).
+- Belum dikompil/diuji. `git apply` diuji (pohon identik).
+- [ ] User: ganti `android.patch`, `MediaBridge.java`, `progress-android.md`; pencet bintang di kartu dan laporkan apakah toast muncul; cek juga bintang di player app.
+
+### Sesi A79 (15 Des 2026): seek bar kartu kembali ke 0 saat bintang/repeat ditekan
+- Laporan user: bintang ternyata aman (tadi belum login). Masalah baru: tiap bintang dipencet (sudah/belum favorit) seek bar di notifikasi lompat ke 0.
+- Penyebab: `MediaBridge.publishState()` memakai `positionMs` terakhir yang dilaporkan Rust (Rust hanya melapor saat posisi melompat > 1,5 dtk; sisanya sistem menggerakkan bar sendiri). Perubahan favorit/repeat/durasi membangun ulang PlaybackState dengan posisi basi itu + waktu sekarang.
+- [x] `MediaBridge.java`: `positionAt` (elapsedRealtime saat posisi dilaporkan / di-seek); `publishState()` menghitung posisi kini = `positionMs + (sekarang - positionAt)` bila sedang main (dibatasi durasi). Dampak sama: perubahan repeat dan durasi tidak lagi mereset bar.
+- Hanya `MediaBridge.java` dan `progress-android.md` yang berubah (`android.patch` tetap dari A78). Belum diuji di HP; Java hanya cek sintaks.
+- [ ] User: ganti `MediaBridge.java` + `progress-android.md`; tes: lagu main beberapa detik, tekan bintang dan repeat: bar harus lanjut, tidak ke 0.

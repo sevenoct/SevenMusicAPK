@@ -1350,10 +1350,10 @@ index 0000000..8a4ead2
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
-index 0000000..1a28b76
+index 0000000..85aa9a9
 --- /dev/null
 +++ b/src/android/media.rs
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,363 @@
 +//! Android media session: makes Seven a music app to the system, so playing in the
 +//! background shows the media card (notification shade, lock screen, the phone's dynamic
 +//! bar) with the title, artist, cover and the play / pause / previous / next buttons.
@@ -1464,6 +1464,15 @@ index 0000000..1a28b76
 +            None
 +        }
 +    }
++}
++
++/// A short system toast (`MediaBridge.say`): visible when the app is not.
++pub fn say(text: &str) {
++    bridge(|env, b| {
++        let t = env.new_string(text)?;
++        env.call_method(b, "say", "(Ljava/lang/String;)V", &[JValue::Object(&t)])?;
++        Ok(())
++    });
 +}
 +
 +/// Fades the system bars out or back in (`MediaBridge.bars`). False when it cannot, and the
@@ -1595,6 +1604,8 @@ index 0000000..1a28b76
 +    liked: Option<(bool, u32)>,
 +    /// Repeat mode last sent to the media card: 0 off, 1 all, 2 one.
 +    repeat: Option<u8>,
++    /// The song length (ms) last sent from the player, for the card's seek bar.
++    length: Option<u64>,
 +}
 +
 +impl Media {
@@ -1612,10 +1623,28 @@ index 0000000..1a28b76
 +        if !POLLING.swap(true, Relaxed) {
 +            let _ = std::thread::Builder::new().name("media-buttons".into()).spawn(move || poll_loop(tx, wake));
 +        }
-+        Some(Self { playing: None, pos: 0.0, sent: None, liked: None, repeat: None })
++        Some(Self { playing: None, pos: 0.0, sent: None, liked: None, repeat: None, length: None })
++    }
++
++    /// Called every frame with the length the player itself found out. A listing often has
++    /// none, and the system card then draws a seek bar that cannot be moved.
++    pub fn set_length(&mut self, length: Option<std::time::Duration>) {
++        let Some(ms) = length.map(|d| d.as_millis() as u64).filter(|m| *m > 0) else { return };
++        if self.length == Some(ms) {
++            return;
++        }
++        let sent = bridge(|env, b| {
++            env.call_method(b, "duration", "(J)V", &[JValue::Long(ms as i64)])?;
++            Ok(())
++        });
++        if sent.is_some() {
++            self.length = Some(ms);
++        }
 +    }
 +
 +    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
++        // A new song: its length is sent again, whatever it is.
++        self.length = None;
 +        let art = cover.and_then(|c| c.strip_prefix("file://")).unwrap_or("").to_owned();
 +        let (title, artist, album) = (title.to_owned(), artist.to_owned(), album.unwrap_or("").to_owned());
 +        let duration = secs.map_or(0, |s| s as i64 * 1000);
@@ -2953,7 +2982,7 @@ index 480a592..667d050 100644
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f5..d097124 100644
+index 82ee8f5..e1f1c68 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -3052,7 +3081,7 @@ index 82ee8f5..d097124 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2424,19 @@ impl App {
+@@ -2388,8 +2424,20 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -3064,6 +3093,7 @@ index 82ee8f5..d097124 100644
 +            m.set_position(self.audio.status.position().as_secs_f32());
              m.set_playing(playing);
 +            m.set_liked(liked, accent);
++            m.set_length(self.audio.status.duration());
 +            m.set_repeat(match self.queue.repeat {
 +                Repeat::Off => 0,
 +                Repeat::All => 1,
@@ -3072,7 +3102,7 @@ index 82ee8f5..d097124 100644
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2608,11 @@ impl eframe::App for App {
+@@ -2561,8 +2609,11 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -3084,7 +3114,7 @@ index 82ee8f5..d097124 100644
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2622,7 @@ impl eframe::App for App {
+@@ -2572,7 +2623,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -3093,7 +3123,7 @@ index 82ee8f5..d097124 100644
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2651,9 @@ impl eframe::App for App {
+@@ -2601,6 +2652,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -3103,7 +3133,7 @@ index 82ee8f5..d097124 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2667,9 @@ impl eframe::App for App {
+@@ -2614,7 +2668,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -3114,7 +3144,7 @@ index 82ee8f5..d097124 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2681,7 @@ impl eframe::App for App {
+@@ -2626,7 +2682,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -3123,7 +3153,7 @@ index 82ee8f5..d097124 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2692,7 @@ impl eframe::App for App {
+@@ -2637,7 +2693,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -3132,7 +3162,7 @@ index 82ee8f5..d097124 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2711,13 @@ impl eframe::App for App {
+@@ -2656,6 +2712,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -3146,7 +3176,7 @@ index 82ee8f5..d097124 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2742,15 @@ impl eframe::App for App {
+@@ -2680,13 +2743,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -3166,7 +3196,7 @@ index 82ee8f5..d097124 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2761,7 @@ impl eframe::App for App {
+@@ -2697,6 +2762,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -3174,7 +3204,7 @@ index 82ee8f5..d097124 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2776,11 @@ impl eframe::App for App {
+@@ -2711,7 +2777,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -3187,7 +3217,7 @@ index 82ee8f5..d097124 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2833,20 @@ impl eframe::App for App {
+@@ -2764,6 +2834,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -5266,7 +5296,7 @@ index dd5e346..0fa7bdd 100644
      });
  }
 diff --git a/src/ui/responses.rs b/src/ui/responses.rs
-index 74a85d6..ecdd3b4 100644
+index 74a85d6..d8bd589 100644
 --- a/src/ui/responses.rs
 +++ b/src/ui/responses.rs
 @@ -4,7 +4,7 @@ use std::collections::HashSet;
@@ -5278,7 +5308,7 @@ index 74a85d6..ecdd3b4 100644
  
  use crate::audio::{AudioCmd, AudioEvent};
  use crate::backend::{Req, Resp};
-@@ -98,6 +98,20 @@ impl App {
+@@ -98,6 +98,24 @@ impl App {
                  MediaControlEvent::Toggle => self.toggle(),
                  MediaControlEvent::Next => self.next(),
                  MediaControlEvent::Previous => self.prev(),
@@ -5291,6 +5321,10 @@ index 74a85d6..ecdd3b4 100644
 +                    };
 +                }
 +                MediaControlEvent::Like => {
++                    // The card's star is pressed with the app out of sight: say why nothing happens.
++                    if !self.logged_in {
++                        crate::media::say("Sign in to like songs");
++                    }
 +                    if let Some(t) = self.playing_track().cloned() {
 +                        let liked = self.liked.contains(&t.id);
 +                        self.actions.push(Action::Like(t, !liked));
