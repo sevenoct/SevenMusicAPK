@@ -4310,7 +4310,7 @@ index dbf5f4e..bf90ebb 100644
  }
  
 diff --git a/src/ui/onboarding.rs b/src/ui/onboarding.rs
-index 3592a62..04d5f79 100644
+index 3592a62..fe9fd7b 100644
 --- a/src/ui/onboarding.rs
 +++ b/src/ui/onboarding.rs
 @@ -42,7 +42,7 @@ const PAD: f32 = 32.0;
@@ -4343,6 +4343,41 @@ index 3592a62..04d5f79 100644
  }
  
  fn keys(app: &App, ui: &mut Ui) -> Option<Step> {
+@@ -373,15 +376,31 @@ fn import(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) -> bool {
+         return wide(ui, crate::i18n::t("Skip for now"), false);
+     }
+     // The transfer itself, in the window's width, with a way on that is always in reach.
+-    let bar_h = 64.0;
+-    let area = Rect::from_min_max(pos2(screen.left() + 24.0, screen.top() + 28.0), pos2(screen.right() - 24.0, screen.bottom() - bar_h));
++    // Upright, the card is barely wider than a phone: less margin, and when the sign-in pill
++    // and Continue do not fit side by side they take a row each (Continue last, where the
++    // thumb is) instead of the pair running out over the card's edge.
++    let side = if screen.width() < 460.0 { 14.0 } else { 24.0 };
++    let stack = screen.width() < 520.0 && !app.logged_in;
++    let bar_h = if stack { 112.0 } else { 64.0 };
++    let area = Rect::from_min_max(pos2(screen.left() + side, screen.top() + if side < 20.0 { 20.0 } else { 28.0 }), pos2(screen.right() - side, screen.bottom() - bar_h));
+     let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
+     cu.set_clip_rect(area);
+     egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut cu, |ui| {
+         transfer::page(app, ui, now);
+     });
+-    let bar = Rect::from_min_max(pos2(screen.left() + 24.0, screen.bottom() - bar_h), pos2(screen.right() - 24.0, screen.bottom() - 12.0));
++    let bar = Rect::from_min_max(pos2(screen.left() + side, screen.bottom() - bar_h), pos2(screen.right() - side, screen.bottom() - 12.0));
+     let mut done = false;
++    if stack {
++        let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::top_down(egui::Align::Center)));
++        if widgets::pill(&mut bu, crate::i18n::t("Sign in to YouTube Music"), Some(icon::CIRCLE_USER), false).clicked() {
++            app.start_sign_in(bu.ctx());
++        }
++        bu.add_space(8.0);
++        if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
++            done = true;
++        }
++        return done;
++    }
+     let mut bu = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
+     if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
+         done = true;
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
 index dc7250f..c5806ce 100644
 --- a/src/ui/pages.rs
@@ -6325,6 +6360,577 @@ index 0af8bdc..9440d19 100644
      if dropped.is_some() {
          carry = None;
      }
+diff --git a/src/ui/transfer.rs b/src/ui/transfer.rs
+index 06177c3..1f55e63 100644
+--- a/src/ui/transfer.rs
++++ b/src/ui/transfer.rs
+@@ -106,7 +106,15 @@ fn small_caps(ui: &mut Ui, text: &str) {
+ }
+ 
+ fn dim(ui: &mut Ui, text: &str) {
+-    ui.label(RichText::new(text).font(theme::regular(13.0)).color(theme::text_dim()));
++    // Wraps even inside a row, so a long line is never cut off at the card's edge.
++    ui.add(egui::Label::new(RichText::new(text).font(theme::regular(13.0)).color(theme::text_dim())).wrap());
++}
++
++/// A phone held upright, or any space that narrow: rows stack instead of sitting side by side.
++/// A line that does not fit here would not only be cut off: egui widens the whole column to
++/// the overflow, so every card below it would run off the screen too.
++fn narrow(ui: &Ui) -> bool {
++    crate::layout::portrait() || ui.available_width() < 520.0
+ }
+ 
+ /// A tag like "VIDEO" or "LOCAL FILE".
+@@ -204,11 +212,13 @@ fn setup(app: &mut App, ui: &mut Ui) {
+     ui.add_space(6.0);
+     breadcrumb(app, ui);
+     ui.add_space(6.0);
++    let nr = narrow(ui);
+     ui.horizontal(|ui| {
+-        let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
++        let side = if nr { 32.0 } else { 40.0 };
++        let (r, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+         badge(ui, r);
+         ui.add_space(6.0);
+-        ui.label(RichText::new("Transfer from Spotify").font(theme::bold(30.0)).color(theme::text()));
++        ui.add(egui::Label::new(RichText::new("Transfer from Spotify").font(theme::bold(if nr { 22.0 } else { 30.0 })).color(theme::text())).wrap());
+     });
+     ui.add_space(4.0);
+     dim(ui, "Copy your Liked Songs or any playlist into your library. It runs in the background, so you can keep listening.");
+@@ -534,7 +544,11 @@ fn destination(app: &mut App, ui: &mut Ui, chosen: Option<&Entry>, accent: Color
+         2
+     };
+     for (kind, title, desc) in options {
+-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
++        let nr = narrow(ui);
++        // On a phone the words are longer than two lines: the row grows to hold them.
++        let g = widgets::galley_wrapped(ui, desc, theme::regular(12.5), theme::text_dim(), ui.available_width() - 46.0, if nr { 5 } else { 2 });
++        let row_h = if nr { (31.0 + g.size().y + 12.0).max(62.0) } else { 62.0 };
++        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+         let resp = named(resp, title).on_hover_cursor(egui::CursorIcon::PointingHand);
+         let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), now == kind, 0.15);
+         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+@@ -542,7 +556,6 @@ fn destination(app: &mut App, ui: &mut Ui, chosen: Option<&Entry>, accent: Color
+         radio(ui, pos2(rect.left() + 18.0, rect.center().y), on, accent);
+         let x = rect.left() + 38.0;
+         text_at(ui, pos2(x, rect.top() + 11.0), title, theme::semibold(14.5), theme::text(), rect.width() - 46.0);
+-        let g = widgets::galley_wrapped(ui, desc, theme::regular(12.5), theme::text_dim(), rect.width() - 46.0, 2);
+         ui.painter().galley(pos2(x, rect.top() + 31.0), g, theme::text_dim());
+         if resp.clicked() {
+             app.xfer.local = kind == 0;
+@@ -595,33 +608,46 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
+     let paused = job.paused;
+     // Searching is done and some songs need a look: they wait until the user starts on them.
+     let to_check = (job.phase == Phase::Review).then(|| job.doubts.iter().filter(|d| d.decision.is_none()).count());
+-    ui.horizontal(|ui| {
+-        ui.vertical(|ui| {
+-            ui.set_width((ui.available_width() - if to_check.is_some() { 400.0 } else { 230.0 }).max(200.0));
+-            ui.add_space(4.0);
+-            ui.label(RichText::new(&title).font(theme::bold(28.0)).color(theme::text()));
+-            ui.add_space(2.0);
+-            dim(
+-                ui,
+-                if to_check.is_some() {
+-                    "Every song's been searched. Look over the matches below, then check the ones that need a look."
+-                } else {
+-                    "Keep listening or browse anywhere. This keeps running, and the sidebar shows its progress."
+-                },
+-            );
+-        });
+-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++    let sub = if to_check.is_some() {
++        "Every song's been searched. Look over the matches below, then check the ones that need a look."
++    } else {
++        "Keep listening or browse anywhere. This keeps running, and the sidebar shows its progress."
++    };
++    let check_label = to_check.map(|n| if n == 1 { "Check 1 song".to_owned() } else { format!("Check {} songs", fmt_n(n)) });
++    if narrow(ui) {
++        // Upright: the title, the words, then the buttons in a row of their own.
++        ui.add_space(4.0);
++        ui.add(egui::Label::new(RichText::new(&title).font(theme::bold(22.0)).color(theme::text())).wrap());
++        ui.add_space(2.0);
++        dim(ui, sub);
++        ui.add_space(10.0);
++        ui.horizontal_wrapped(|ui| {
++            if let Some(label) = &check_label {
++                check = big_button(ui, label, accent, true, 200.0);
++            } else {
++                pause = pill(ui, if paused { "Resume" } else { "Pause" }, None, false).clicked();
++            }
+             cancel = pill(ui, "Cancel", None, false).clicked();
+-            ui.add_space(8.0);
+-            match to_check {
+-                Some(n) => {
+-                    let label = if n == 1 { "Check 1 song".to_owned() } else { format!("Check {} songs", fmt_n(n)) };
+-                    check = big_button(ui, &label, accent, true, 220.0);
++        });
++    } else {
++        ui.horizontal(|ui| {
++            ui.vertical(|ui| {
++                ui.set_width((ui.available_width() - if to_check.is_some() { 400.0 } else { 230.0 }).max(200.0));
++                ui.add_space(4.0);
++                ui.label(RichText::new(&title).font(theme::bold(28.0)).color(theme::text()));
++                ui.add_space(2.0);
++                dim(ui, sub);
++            });
++            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                cancel = pill(ui, "Cancel", None, false).clicked();
++                ui.add_space(8.0);
++                match &check_label {
++                    Some(label) => check = big_button(ui, label, accent, true, 220.0),
++                    None => pause = pill(ui, if paused { "Resume" } else { "Pause" }, None, false).clicked(),
+                 }
+-                None => pause = pill(ui, if paused { "Resume" } else { "Pause" }, None, false).clicked(),
+-            }
++            });
+         });
+-    });
++    }
+     ui.add_space(16.0);
+ 
+     // ---- progress card
+@@ -664,14 +690,26 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
+     }
+     settings_card(ui, |ui| {
+         ui.add_space(16.0);
+-        ui.horizontal(|ui| {
+-            ui.label(RichText::new(&big).font(theme::bold(34.0)).color(theme::text()));
+-            ui.add_space(4.0);
+-            ui.label(RichText::new(&of).font(theme::regular(15.0)).color(theme::text_dim()));
++        if narrow(ui) {
++            // The count, what it counts and the time left wrap onto lines of their own.
++            ui.horizontal_wrapped(|ui| {
++                ui.label(RichText::new(&big).font(theme::bold(28.0)).color(theme::text()));
++                ui.add_space(4.0);
++                ui.label(RichText::new(&of).font(theme::regular(14.0)).color(theme::text_dim()));
++            });
+             if let Some(e) = &eta {
+-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| dim(ui, e));
++                dim(ui, e);
+             }
+-        });
++        } else {
++            ui.horizontal(|ui| {
++                ui.label(RichText::new(&big).font(theme::bold(34.0)).color(theme::text()));
++                ui.add_space(4.0);
++                ui.label(RichText::new(&of).font(theme::regular(15.0)).color(theme::text_dim()));
++                if let Some(e) = &eta {
++                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| dim(ui, e));
++                }
++            });
++        }
+         ui.add_space(10.0);
+         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
+         ui.painter().rect_filled(bar, 4.0, theme::glass(0.12));
+@@ -743,7 +781,7 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
+ 
+     // ---- filter tabs and the song list
+     let mut tab = app.xfer.tab;
+-    ui.horizontal(|ui| {
++    ui.horizontal_wrapped(|ui| {
+         for (t, label) in [
+             (Tab::All, "All".to_owned()),
+             (Tab::Matched, format!("Matched {}", fmt_n(found))),
+@@ -800,21 +838,24 @@ fn duplicates(job: &Job) -> usize {
+ }
+ 
+ fn stat_row(ui: &mut Ui, stats: &[(String, &str, bool)], accent: Color32) {
+-    let n = stats.len() as f32;
++    // Two to a row upright: four across leaves each box about 55 points.
++    let cols = if narrow(ui) { 2 } else { stats.len().max(1) };
+     let gap = 12.0;
+-    let w = (ui.available_width() - gap * (n - 1.0)) / n;
+-    ui.horizontal(|ui| {
+-        ui.spacing_mut().item_spacing.x = gap;
+-        for (value, label, ring) in stats {
+-            let (rect, _) = ui.allocate_exact_size(vec2(w, 66.0), Sense::hover());
+-            ui.painter().rect_filled(rect, 12.0, theme::glass(0.06));
+-            if *ring {
+-                ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
++    let w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
++    for chunk in stats.chunks(cols) {
++        ui.horizontal(|ui| {
++            ui.spacing_mut().item_spacing.x = gap;
++            for (value, label, ring) in chunk {
++                let (rect, _) = ui.allocate_exact_size(vec2(w, 66.0), Sense::hover());
++                ui.painter().rect_filled(rect, 12.0, theme::glass(0.06));
++                if *ring {
++                    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
++                }
++                ui.painter().text(pos2(rect.left() + 16.0, rect.top() + 12.0), Align2::LEFT_TOP, value, theme::bold(22.0), theme::text());
++                text_at(ui, pos2(rect.left() + 16.0, rect.top() + 41.0), label, theme::regular(12.5), theme::text_dim(), w - 24.0);
+             }
+-            ui.painter().text(pos2(rect.left() + 16.0, rect.top() + 12.0), Align2::LEFT_TOP, value, theme::bold(22.0), theme::text());
+-            text_at(ui, pos2(rect.left() + 16.0, rect.top() + 41.0), label, theme::regular(12.5), theme::text_dim(), w - 24.0);
+-        }
+-    });
++        });
++    }
+ }
+ 
+ /// Column positions of the song list: number, Spotify, arrow, YouTube Music, status.
+@@ -830,6 +871,9 @@ fn columns(rect: Rect) -> (f32, f32, f32, f32, f32) {
+ }
+ 
+ fn list_header(ui: &mut Ui) {
++    if narrow(ui) {
++        return;
++    }
+     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+     let (num, sp, _, yt, status) = columns(rect);
+     let c = theme::text_faint();
+@@ -842,6 +886,31 @@ fn list_header(ui: &mut Ui) {
+ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32, acts: &mut Vec<super::Action>) {
+     // Same height as the rows `visible_rows` expects.
+     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
++    if narrow(ui) {
++        // Upright: the Spotify song with its state on the right, and what it matched to
++        // under the name. The five columns need a desktop's width.
++        let img = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 19.0), vec2(38.0, 38.0));
++        paint_cover(ui, img, &spotify_thumbs(&sp.art), theme::thumb_radius(), 1.0);
++        let (label, dot, fg) = match result {
++            Search::Pending => ("Searching…", theme::glass(0.2), theme::text_dim()),
++            Search::Found(_) => ("Matched", theme::text(), theme::text()),
++            Search::Unsure(_) => ("Needs a look", accent, accent),
++            Search::Missing => ("Not found", theme::text_faint(), theme::text_dim()),
++            Search::Skipped => ("Skipped", theme::text_faint(), theme::text_dim()),
++        };
++        let lw = widgets::galley(ui, label, theme::semibold(12.5), fg, 140.0);
++        let lx = rect.right() - 4.0 - lw.size().x;
++        ui.painter().galley(pos2(lx, rect.center().y - lw.size().y / 2.0), lw, fg);
++        ui.painter().circle_filled(pos2(lx - 9.0, rect.center().y), 3.5, dot);
++        let tw = lx - 20.0 - (img.right() + 10.0);
++        text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &sp.name, theme::semibold(13.5), theme::text(), tw);
++        let under = match result.track() {
++            Some(t) => format!("{} · {}", t.title, t.artist_line()),
++            None => sp.artist_line(),
++        };
++        text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &under, theme::regular(12.0), theme::text_dim(), tw);
++        return;
++    }
+     let (num, spx, arrow, ytx, status) = columns(rect);
+     let half = arrow - spx - 12.0;
+     if resp.hovered() {
+@@ -922,27 +991,42 @@ fn review(app: &mut App, ui: &mut Ui) {
+     breadcrumb(app, ui);
+     let mut finish = false;
+     let mut list = false;
+-    ui.horizontal(|ui| {
+-        ui.vertical(|ui| {
+-            ui.set_width((ui.available_width() - 300.0).max(200.0));
+-            ui.add_space(4.0);
+-            let title = match left {
+-                0 => "Everything's checked".to_owned(),
+-                1 => "Check 1 song".to_owned(),
+-                n => format!("Check {} songs", fmt_n(n)),
+-            };
+-            ui.label(RichText::new(title).font(theme::bold(28.0)).color(theme::text()));
+-            ui.add_space(2.0);
+-            dim(ui, "These didn't match cleanly. Pick the right one, skip it, or keep the current pick. Click a cover to play it.");
+-        });
+-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+-            finish = pill(ui, "Keep current picks for the rest", None, false).clicked();
+-            ui.add_space(8.0);
+-            if pill(ui, "All songs", Some(icon::CHEVRON_LEFT), false).on_hover_text("Back to the full list of matches").clicked() {
++    let title = match left {
++        0 => "Everything's checked".to_owned(),
++        1 => "Check 1 song".to_owned(),
++        n => format!("Check {} songs", fmt_n(n)),
++    };
++    let sub = "These didn't match cleanly. Pick the right one, skip it, or keep the current pick. Tap a cover to play it.";
++    if narrow(ui) {
++        ui.add_space(4.0);
++        ui.add(egui::Label::new(RichText::new(title).font(theme::bold(22.0)).color(theme::text())).wrap());
++        ui.add_space(2.0);
++        dim(ui, sub);
++        ui.add_space(10.0);
++        ui.horizontal_wrapped(|ui| {
++            if pill(ui, "All songs", Some(icon::CHEVRON_LEFT), false).clicked() {
+                 list = true;
+             }
++            finish = pill(ui, "Keep current picks for the rest", None, false).clicked();
+         });
+-    });
++    } else {
++        ui.horizontal(|ui| {
++            ui.vertical(|ui| {
++                ui.set_width((ui.available_width() - 300.0).max(200.0));
++                ui.add_space(4.0);
++                ui.label(RichText::new(title).font(theme::bold(28.0)).color(theme::text()));
++                ui.add_space(2.0);
++                dim(ui, sub);
++            });
++            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                finish = pill(ui, "Keep current picks for the rest", None, false).clicked();
++                ui.add_space(8.0);
++                if pill(ui, "All songs", Some(icon::CHEVRON_LEFT), false).on_hover_text("Back to the full list of matches").clicked() {
++                    list = true;
++                }
++            });
++        });
++    }
+     ui.add_space(12.0);
+     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+     ui.painter().rect_filled(bar, 3.0, theme::glass(0.12));
+@@ -1051,12 +1135,18 @@ fn review(app: &mut App, ui: &mut Ui) {
+                 let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                 ui.painter().rect_filled(line, 0.0, theme::glass(0.10));
+                 ui.add_space(12.0);
+-                ui.horizontal(|ui| {
++                if narrow(ui) {
+                     ui.label(RichText::new("PICK THE RIGHT MATCH").font(theme::bold(11.5)).color(theme::text_faint()));
+-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+-                        search = pill(ui, "Search Seven", Some(icon::SEARCH), false).on_hover_text("Not in the list? Find it yourself").clicked();
++                    ui.add_space(6.0);
++                    search = pill(ui, "Search Seven", Some(icon::SEARCH), false).clicked();
++                } else {
++                    ui.horizontal(|ui| {
++                        ui.label(RichText::new("PICK THE RIGHT MATCH").font(theme::bold(11.5)).color(theme::text_faint()));
++                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                            search = pill(ui, "Search Seven", Some(icon::SEARCH), false).on_hover_text("Not in the list? Find it yourself").clicked();
++                        });
+                     });
+-                });
++                }
+                 ui.add_space(8.0);
+                 // A fixed height, the same for every song, so the buttons under the list stay
+                 // put; longer lists scroll inside it.
+@@ -1087,26 +1177,42 @@ fn review(app: &mut App, ui: &mut Ui) {
+                         }
+                     });
+                 ui.add_space(12.0);
+-                ui.horizontal(|ui| {
+-                    if pill(ui, "Skip this song", None, false).on_hover_text("Skipped songs are listed at the end").clicked() {
+-                        decision = Some(Decision::Skip);
+-                    }
+-                    ui.add_space(4.0);
+-                    if at > 0 && pill(ui, "Previous song", Some(icon::CHEVRON_LEFT), false).clicked() {
+-                        back = true;
++                let has_current = current.is_some() || current_label.is_some();
++                let (label, choice) = match picked {
++                    Some(k) if Some(k) != current => ("Use selected", Decision::Pick(k)),
++                    _ if has_current => ("Keep current pick", Decision::Keep),
++                    _ => ("Leave it out", Decision::Skip),
++                };
++                if narrow(ui) {
++                    // Upright: the main button takes a full row, the others sit above it.
++                    ui.horizontal_wrapped(|ui| {
++                        if pill(ui, "Skip this song", None, false).clicked() {
++                            decision = Some(Decision::Skip);
++                        }
++                        if at > 0 && pill(ui, "Previous song", Some(icon::CHEVRON_LEFT), false).clicked() {
++                            back = true;
++                        }
++                    });
++                    ui.add_space(8.0);
++                    if big_button(ui, label, accent, true, ui.available_width()) {
++                        decision = Some(choice);
+                     }
+-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+-                        let has_current = current.is_some() || current_label.is_some();
+-                        let (label, choice) = match picked {
+-                            Some(k) if Some(k) != current => ("Use selected", Decision::Pick(k)),
+-                            _ if has_current => ("Keep current pick", Decision::Keep),
+-                            _ => ("Leave it out", Decision::Skip),
+-                        };
+-                        if big_button(ui, label, accent, true, 200.0) {
+-                            decision = Some(choice);
++                } else {
++                    ui.horizontal(|ui| {
++                        if pill(ui, "Skip this song", None, false).on_hover_text("Skipped songs are listed at the end").clicked() {
++                            decision = Some(Decision::Skip);
++                        }
++                        ui.add_space(4.0);
++                        if at > 0 && pill(ui, "Previous song", Some(icon::CHEVRON_LEFT), false).clicked() {
++                            back = true;
+                         }
++                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                            if big_button(ui, label, accent, true, 200.0) {
++                                decision = Some(choice);
++                            }
++                        });
+                     });
+-                });
++                }
+                 ui.add_space(14.0);
+             });
+         });
+@@ -1181,21 +1287,28 @@ pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
+         .inner_margin(14)
+         .show(ui, |ui| {
+             ui.set_width(ui.available_width());
++            let nr = narrow(ui);
+             ui.horizontal(|ui| {
+                 let (img, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+                 paint_cover(ui, img, &spotify_thumbs(&sp.art), 6.0, 1.0);
+                 ui.add_space(8.0);
+-                let text_w = (ui.available_width() - 200.0).max(120.0);
++                let text_w = if nr { ui.available_width().max(100.0) } else { (ui.available_width() - 200.0).max(120.0) };
+                 ui.vertical(|ui| {
+                     ui.set_width(text_w);
+                     ui.label(RichText::new("CHOOSING A MATCH FOR").font(theme::bold(11.5)).color(theme::text_faint()));
+                     ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
+                     dim(ui, "Click a song to use it. Click a cover to play it.");
+                 });
+-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+-                    back = pill(ui, "Back to transfer", Some(icon::CHEVRON_LEFT), false).clicked();
+-                });
++                if !nr {
++                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                        back = pill(ui, "Back to transfer", Some(icon::CHEVRON_LEFT), false).clicked();
++                    });
++                }
+             });
++            if nr {
++                ui.add_space(8.0);
++                back = pill(ui, "Back to transfer", Some(icon::CHEVRON_LEFT), false).clicked();
++            }
+         });
+     ui.add_space(6.0);
+     if back {
+@@ -1236,19 +1349,27 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
+         widgets::play_triangle(ui, img.center(), 8.0, Color32::WHITE);
+     }
+     let play = named(play, "Play").on_hover_text("Play").on_hover_cursor(egui::CursorIcon::PointingHand);
++    let upright = narrow(ui);
+     let mut right = rect.right() - 12.0;
+     if let Some(d) = t.duration {
+         ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, format!("{}:{:02}", d / 60, d % 60), theme::regular(13.0), theme::text_dim());
+         right -= 52.0;
+     }
+-    right = tag(ui, pos2(right, rect.center().y), if video { "VIDEO" } else { "SONG" }, theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
+-    if current {
+-        right = tag(ui, pos2(right, rect.center().y), "CURRENT PICK", theme::with_alpha(accent, 0.35)) - 8.0;
++    if !upright {
++        right = tag(ui, pos2(right, rect.center().y), if video { "VIDEO" } else { "SONG" }, theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
++        if current {
++            right = tag(ui, pos2(right, rect.center().y), "CURRENT PICK", theme::with_alpha(accent, 0.35)) - 8.0;
++        }
+     }
+     let x = img.right() + 12.0;
+     let tw = right - x - 8.0;
+     text_at(ui, pos2(x, rect.top() + 7.0), &t.title, theme::semibold(14.5), theme::text(), tw);
+     let mut meta = t.artist_line();
++    if upright {
++        // No room for tags beside the words: the kind goes in front of them.
++        let kind = if current { "Current pick" } else if video { "Video" } else { "Song" };
++        meta = format!("{kind} • {meta}");
++    }
+     if let Some(a) = &t.album {
+         meta = format!("{meta} • {}", a.name);
+     } else if let Some(p) = t.plays {
+@@ -1288,30 +1409,42 @@ fn done(app: &mut App, ui: &mut Ui) {
+         Dest::Playlist(_) => format!("Private playlist · {} songs · finished in {}", fmt_n(sum.added), fmt_secs(secs)),
+         Dest::Local(_) => format!("Saved in app · {} songs · finished in {}", fmt_n(sum.added), fmt_secs(secs)),
+     };
++    let nr = narrow(ui);
++    let open_label = if job.dest == Dest::Liked { "Open Liked Music" } else { "Open playlist" };
++    let side = if nr { 88.0 } else { 120.0 };
+     ui.horizontal(|ui| {
+-        let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
++        let (img, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+         if job.dest == Dest::Liked {
+             ui.painter().rect_filled(img, 10.0, Color32::from_rgb(80, 56, 200));
+-            widgets::heart(ui, img.center(), 48.0, 1.0, Color32::WHITE, Color32::WHITE);
++            widgets::heart(ui, img.center(), side * 0.4, 1.0, Color32::WHITE, Color32::WHITE);
+         } else {
+             paint_cover(ui, img, &cover, 10.0, 1.0);
+         }
+-        ui.add_space(18.0);
++        ui.add_space(if nr { 12.0 } else { 18.0 });
+         ui.vertical(|ui| {
+-            ui.set_width((ui.available_width() - 330.0).max(200.0));
+-            ui.add_space(22.0);
+-            ui.label(RichText::new("TRANSFER COMPLETE").font(theme::bold(13.0)).color(accent));
++            ui.set_width(if nr { ui.available_width() } else { (ui.available_width() - 330.0).max(200.0) });
++            ui.add_space(if nr { 4.0 } else { 22.0 });
++            ui.label(RichText::new("TRANSFER COMPLETE").font(theme::bold(if nr { 11.5 } else { 13.0 })).color(accent));
+             ui.add_space(2.0);
+-            ui.label(RichText::new(&title).font(theme::bold(32.0)).color(theme::text()));
++            ui.add(egui::Label::new(RichText::new(&title).font(theme::bold(if nr { 22.0 } else { 32.0 })).color(theme::text())).wrap());
+             ui.add_space(2.0);
+-            ui.label(RichText::new(&line).font(theme::regular(14.0)).color(theme::text_dim()));
++            ui.add(egui::Label::new(RichText::new(&line).font(theme::regular(if nr { 13.0 } else { 14.0 })).color(theme::text_dim())).wrap());
+         });
+-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++        if !nr {
++            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
++                another = pill(ui, "Transfer another", None, false).clicked();
++                ui.add_space(8.0);
++                open = pill(ui, open_label, Some(icon::PLAY), true).clicked();
++            });
++        }
++    });
++    if nr {
++        ui.add_space(12.0);
++        ui.horizontal_wrapped(|ui| {
++            open = pill(ui, open_label, Some(icon::PLAY), true).clicked();
+             another = pill(ui, "Transfer another", None, false).clicked();
+-            ui.add_space(8.0);
+-            open = pill(ui, if job.dest == Dest::Liked { "Open Liked Music" } else { "Open playlist" }, Some(icon::PLAY), true).clicked();
+         });
+-    });
++    }
+     ui.add_space(20.0);
+     let skipped = job.count(|r| *r == Search::Skipped);
+     let missing = job.count(|r| *r == Search::Missing);
+@@ -1352,15 +1485,20 @@ fn done(app: &mut App, ui: &mut Ui) {
+                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+                 let img = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 18.0), vec2(36.0, 36.0));
+                 paint_cover(ui, img, &spotify_thumbs(&t.art), 4.0, 1.0);
+-                let tw = rect.width() - 340.0;
++                let tight = rect.width() < 420.0;
++                // Upright, the reason goes under the artist and only the search mark stays on the right.
++                let tw = if tight { rect.width() - 36.0 - 12.0 - 4.0 - 96.0 } else { rect.width() - 340.0 };
+                 text_at(ui, pos2(img.right() + 12.0, rect.top() + 9.0), &t.name, theme::semibold(13.5), theme::text(), tw);
+-                text_at(ui, pos2(img.right() + 12.0, rect.top() + 29.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), tw);
++                let under = if tight { format!("{} · {}", t.artist_line(), why) } else { t.artist_line() };
++                text_at(ui, pos2(img.right() + 12.0, rect.top() + 29.0), &under, theme::regular(12.0), theme::text_dim(), tw);
+                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+-                if pill(&mut child, "Search", Some(icon::SEARCH), false).clicked() {
++                if pill(&mut child, "Search", if tight { None } else { Some(icon::SEARCH) }, false).clicked() {
+                     search = Some(format!("{} {}", t.name, t.artist_line()));
+                 }
+-                child.add_space(14.0);
+-                child.label(RichText::new(why).font(theme::regular(13.0)).color(theme::text_dim()));
++                if !tight {
++                    child.add_space(14.0);
++                    child.label(RichText::new(why).font(theme::regular(13.0)).color(theme::text_dim()));
++                }
+             });
+         });
+     }
+@@ -1428,16 +1566,22 @@ pub fn settings_section(app: &mut App, ui: &mut Ui) {
+     let mut open = false;
+     settings_card(ui, |ui| {
+         let w = ui.available_width();
+-        let (rect, _) = ui.allocate_exact_size(vec2(w, 78.0), Sense::hover());
+-        let b = Rect::from_min_size(pos2(rect.left(), rect.center().y - 22.0), vec2(44.0, 44.0));
++        // Upright there is no room for the Open pill beside the words: the full-width button
++        // below does the same, and the words get the whole line (and as many as they need).
++        let nr = narrow(ui);
++        let (rect, _) = ui.allocate_exact_size(vec2(w, if nr { 112.0 } else { 78.0 }), Sense::hover());
++        let b = Rect::from_min_size(pos2(rect.left(), if nr { rect.top() + 14.0 } else { rect.center().y - 22.0 }), vec2(44.0, 44.0));
+         badge(ui, b);
+         let x = b.right() + 16.0;
+-        let tw = rect.right() - x - 120.0;
+-        ui.painter().text(pos2(x, rect.center().y - 10.0), Align2::LEFT_CENTER, "Transfer from Spotify", theme::semibold(14.5), theme::text());
+-        let g = widgets::galley_wrapped(ui, "Copy your Liked Songs or any playlist into your library. It runs in the background, so you can keep listening.", theme::regular(12.5), theme::text_dim(), tw, 2);
+-        ui.painter().galley(pos2(x, rect.center().y + 2.0), g, theme::text_dim());
+-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+-        open = pill(&mut child, "Open", None, true).clicked();
++        let tw = if nr { rect.right() - x } else { rect.right() - x - 120.0 };
++        let (title_y, desc_y) = if nr { (b.center().y, b.center().y + 12.0) } else { (rect.center().y - 10.0, rect.center().y + 2.0) };
++        ui.painter().text(pos2(x, title_y), Align2::LEFT_CENTER, "Transfer from Spotify", theme::semibold(14.5), theme::text());
++        let g = widgets::galley_wrapped(ui, "Copy your Liked Songs or any playlist into your library. It runs in the background, so you can keep listening.", theme::regular(12.5), theme::text_dim(), tw, if nr { 5 } else { 2 });
++        ui.painter().galley(pos2(x, desc_y), g, theme::text_dim());
++        if !nr {
++            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
++            open = pill(&mut child, "Open", None, true).clicked();
++        }
+         super::pages::divider(ui);
+         spotify_account_row(app, ui, &account, false);
+         super::pages::divider(ui);
 diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
 index ff86531..d969626 100644
 --- a/src/ui/widgets.rs
