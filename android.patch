@@ -1768,6 +1768,57 @@ index 0000000..2bb3a33
 +}
 +
 +pub fn child_main(_profile_dir: PathBuf) {}
+diff --git a/src/backend.rs b/src/backend.rs
+index 85a61a7..beee8c6 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -578,6 +578,10 @@ const PREFETCH_SONG_WAIT: std::time::Duration = std::time::Duration::from_secs(2
+ /// How long playback waits for the hi-res sources before falling back to YouTube. A cold
+ /// addon mints a lossless URL in a few seconds, and every source is asked at once.
+ const HIRES_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
++/// The most a play waits for its stream to be found and opened. Every step inside has a
++/// limit of its own, but together they must end too: a song that never starts leaves the
++/// player spinning, and the next one waits behind it.
++const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+ 
+ /// How long a song's best part is waited for. It marks a button on the artwork, not the
+ /// music: an answer that misses the window leaves the song without one until it's asked
+@@ -1548,7 +1552,7 @@ impl Backend {
+                 if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
+                     return Ok(());
+                 }
+-                match self.open_stream(&video_id, false, meta.as_ref()).await {
++                match self.open_stream_within(&video_id, meta.as_ref()).await {
+                     Ok(s) => s,
+                     // The song won't play: the music video still does.
+                     Err(e) if song.is_some() => {
+@@ -1558,7 +1562,7 @@ impl Backend {
+                         if was_carried {
+                             let _ = self.tx.send(Resp::PlayingAs { generation, listed: listed.to_owned(), song: None });
+                         }
+-                        self.open_stream(listed, false, None).await?
++                        self.open_stream_within(listed, None).await?
+                     }
+                     Err(e) => return Err(e),
+                 }
+@@ -1782,6 +1786,17 @@ impl Backend {
+         ytm::searched_song(&self.api, video).await
+     }
+ 
++    /// [`Self::open_stream`] for a play, which must end in a stream or an error.
++    async fn open_stream_within(&self, video_id: &str, track: Option<&Track>) -> anyhow::Result<Arc<Shared>> {
++        match tokio::time::timeout(OPEN_WAIT, self.open_stream(video_id, false, track)).await {
++            Ok(r) => r,
++            Err(_) => {
++                log::warn!("{video_id}: no stream in {OPEN_WAIT:?}");
++                Err(anyhow::anyhow!("the stream didn't open in time"))
++            }
++        }
++    }
++
+     async fn open_stream(&self, video_id: &str, prefetch: bool, track: Option<&Track>) -> anyhow::Result<Arc<Shared>> {
+         let id = video_id.to_owned();
+         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
 diff --git a/src/downloads.rs b/src/downloads.rs
 index 7ad06c7..97f9690 100644
 --- a/src/downloads.rs
@@ -2313,6 +2364,128 @@ index 93427e6..b913928 100644
  pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder<'_> {
      #[cfg(windows)]
      {
+diff --git a/src/stream.rs b/src/stream.rs
+index 5d00114..de3845c 100644
+--- a/src/stream.rs
++++ b/src/stream.rs
+@@ -24,6 +24,12 @@ const RETRIES: u32 = 6;
+ /// A response that delivers nothing for this long is dead; a slow one that keeps
+ /// delivering is fine, however long the block takes.
+ const STALL: Duration = Duration::from_secs(20);
++/// A reader that has waited this long for a block while nothing at all has arrived gives up
++/// and fails the stream. Playback reads on the audio thread, so a wait without an end does
++/// not just freeze one song: the engine cannot take a skip or a new song until the read
++/// returns, and the player spins for ever with no sound. Failing hands the song to the
++/// player's recovery, which reopens it from a fresh stream where it stopped.
++const READ_STALL: Duration = Duration::from_secs(25);
+ /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
+ /// a freshly resolved URL for the same video resumes the download.
+ const MAX_REFRESHES: u32 = 6;
+@@ -87,6 +93,8 @@ struct Inner {
+     /// once each was, even if a windowed file has dropped some since.
+     ever: Vec<bool>,
+     fetched: usize,
++    /// When a block last arrived, or a reader last opened: what a stalled read measures from.
++    progress: std::time::Instant,
+ }
+ 
+ impl Inner {
+@@ -141,6 +149,7 @@ impl Shared {
+                 windowed: total > WINDOWED_FROM,
+                 ever: vec![false; n],
+                 fetched: 0,
++                progress: std::time::Instant::now(),
+             }),
+             ready: Condvar::new(),
+             total,
+@@ -232,6 +241,7 @@ impl Shared {
+         let mut inner = self.inner.lock().unwrap();
+         inner.blocks[idx] = Some(data);
+         inner.in_flight[idx] = false;
++        inner.progress = std::time::Instant::now();
+         if !std::mem::replace(&mut inner.ever[idx], true) {
+             inner.fetched += 1;
+             if inner.fetched == inner.blocks.len() {
+@@ -248,6 +258,13 @@ impl Shared {
+         self.ready.notify_all();
+     }
+ 
++    /// The workers have all stopped, yet blocks are missing and nobody cancelled or failed
++    /// it: a worker died (a panic) or gave up without a word. Readers would wait for ever.
++    fn stopped_short(&self) -> bool {
++        let inner = self.inner.lock().unwrap();
++        !inner.cancelled && inner.error.is_none() && inner.fetched < inner.blocks.len()
++    }
++
+     fn fail(&self, err: String) {
+         log::error!("download failed: {err}");
+         FAIL_FROM.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
+@@ -275,7 +292,12 @@ impl UrlSlot {
+             return true; // another worker already refreshed it
+         }
+         let Some(refresh) = self.refresh.as_ref().filter(|_| slot.1 < MAX_REFRESHES) else { return false };
+-        match refresh().await {
++        // Held while it runs, so every worker waits on it: it must end.
++        let fresh = match tokio::time::timeout(Duration::from_secs(25), refresh()).await {
++            Ok(r) => r,
++            Err(_) => Err(anyhow::anyhow!("no answer in 25 s")),
++        };
++        match fresh {
+             Ok(url) => {
+                 log::info!("stream URL refreshed after 403");
+                 *slot = (url, slot.1 + 1);
+@@ -360,7 +382,14 @@ pub async fn download(http: reqwest::Client, url: String, ua: String, shared: Ar
+             }
+         });
+     }
+-    while set.join_next().await.is_some() {}
++    while let Some(r) = set.join_next().await {
++        if let Err(e) = r {
++            log::error!("download worker stopped: {e}");
++        }
++    }
++    if shared.stopped_short() {
++        shared.fail("the download stopped early".to_owned());
++    }
+     shared.done.send_replace(true);
+ }
+ 
+@@ -499,6 +528,8 @@ impl StreamReader {
+             inner.readers += 1;
+             inner.limit = inner.blocks.len();
+             inner.wants.push((id, 0));
++            // A prefetch may have sat idle for minutes: the clock starts when it is opened.
++            inner.progress = std::time::Instant::now();
+         }
+         shared.changed.notify_waiters();
+         Self { shared, pos: 0, id, block: 0 }
+@@ -535,6 +566,7 @@ impl Read for StreamReader {
+                 self.shared.changed.notify_waiters();
+             }
+         }
++        let waiting_since = std::time::Instant::now();
+         while inner.blocks[idx].is_none() {
+             if let Some(e) = &inner.error {
+                 return Err(io::Error::other(e.clone()));
+@@ -542,7 +574,17 @@ impl Read for StreamReader {
+             if inner.cancelled {
+                 return Err(io::Error::other("download cancelled"));
+             }
+-            inner = self.shared.ready.wait(inner).unwrap();
++            let (guard, _) = self.shared.ready.wait_timeout(inner, Duration::from_secs(1)).unwrap();
++            inner = guard;
++            if inner.blocks[idx].is_none() && waiting_since.elapsed() > READ_STALL && inner.progress.elapsed() > READ_STALL {
++                // Nothing has arrived for a long while: fail the stream rather than hold
++                // the audio thread for ever.
++                drop(inner);
++                log::warn!("stream stalled: block {idx} never arrived");
++                self.shared.fail(format!("no data for {} s", READ_STALL.as_secs()));
++                self.shared.changed.notify_waiters();
++                return Err(io::Error::new(io::ErrorKind::TimedOut, "the stream stalled"));
++            }
+         }
+         let block = inner.blocks[idx].as_ref().unwrap();
+         let off = (self.pos - idx as u64 * BLOCK) as usize;
 diff --git a/src/ui/account.rs b/src/ui/account.rs
 index 06f1549..785d4a2 100644
 --- a/src/ui/account.rs
@@ -3587,10 +3760,10 @@ index a21bc7b..271a051 100644
      let playing = if app.mix_hold().is_some() { app.audio.status.outgoing_playing() } else { app.playing() };
 diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
 new file mode 100644
-index 0000000..14de7b0
+index 0000000..304b391
 --- /dev/null
 +++ b/src/ui/nowplaying/phone.rs
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,535 @@
 +//! Android: the Now Playing sheet laid out like a phone music app.
 +//!
 +//! Upright: the artwork runs edge to edge from the top of the window and melts into the
@@ -3616,6 +3789,22 @@ index 0000000..14de7b0
 +    let tab = view(app, &ctx);
 +    let art = tab == NpTab::Art;
 +    let upright = crate::layout::portrait();
++    // Upright, the move between the small header (a panel is open) and the full artwork is
++    // one eased number: 0 = header with the sleeve, 1 = artwork across the top. The sleeve
++    // grows into the artwork, the name slides down under it, the words fade out.
++    let k = if upright { theme::anim_bool(&ctx, "np-phone-art", art, 0.6) } else if art { 1.0 } else { 0.0 };
++    // The panel that was open before the artwork came back keeps fading out while it goes.
++    let last_panel = egui::Id::new("np-phone-last-panel");
++    if !art {
++        ctx.data_mut(|d| d.insert_temp(last_panel, tab));
++    }
++    let panel_tab = if art { ctx.data(|d| d.get_temp::<NpTab>(last_panel)).unwrap_or(NpTab::Lyrics) } else { tab };
++    let smooth = |x: f32| {
++        let x = x.clamp(0.0, 1.0);
++        x * x * (3.0 - 2.0 * x)
++    };
++    // The words are gone by the middle of the move and come in over its second half.
++    let panel_vis = if upright { 1.0 - smooth(k / 0.5) } else { 1.0 };
 +    let painter = crate::layout::window_painter(&ctx, ui.layer_id()).with_clip_rect(bleed);
 +
 +    // Where things stand. Everything from the seek line down is the same stack in both
@@ -3627,6 +3816,9 @@ index 0000000..14de7b0
 +    let seek_y: f32;
 +    let mut cover: Option<Rect> = None;
 +    let mut panel: Option<Rect> = None;
++    // Upright: the sleeve and the full artwork, for the cover to move between.
++    let mut sleeve = bleed;
++    let mut full = bleed;
 +    let title_pos: egui::Pos2;
 +    let title_w: f32;
 +    let star_c: [egui::Pos2; 2];
@@ -3637,21 +3829,23 @@ index 0000000..14de7b0
 +        tr_cy = bottom_cy - 52.0 - 74.0;
 +        seek_y = tr_cy - 84.0;
 +        let title_y = seek_y - 70.0;
-+        if art {
-+            let h = (title_y + 14.0 - bleed.top()).clamp(r.width() * 0.8, r.width() * 1.3);
-+            cover = Some(Rect::from_min_size(bleed.min, vec2(bleed.width(), h)));
-+            title_pos = pos2(x0, title_y);
-+            title_w = x1 - x0 - 100.0;
-+            star_c = [pos2(x1 - 20.0 - 46.0, title_y + 27.0), pos2(x1 - 20.0, title_y + 27.0)];
-+        } else {
-+            // A header: the small sleeve, the name, the buttons.
-+            let top = r.top() + 34.0;
-+            title_pos = pos2(x0 + 52.0 + 14.0, top + 4.0);
-+            title_w = x1 - title_pos.x - 100.0;
-+            star_c = [pos2(x1 - 20.0 - 46.0, top + 26.0), pos2(x1 - 20.0, top + 26.0)];
++        let top = r.top() + 34.0;
++        let h = (title_y + 14.0 - bleed.top()).clamp(r.width() * 0.8, r.width() * 1.3);
++        full = Rect::from_min_size(bleed.min, vec2(bleed.width(), h));
++        sleeve = Rect::from_min_size(pos2(x0, top), Vec2::splat(52.0));
++        let mix = |a: f32, b: f32| a + (b - a) * k;
++        let lerp_rect = |a: Rect, b: Rect| Rect::from_min_max(pos2(mix(a.left(), b.left()), mix(a.top(), b.top())), pos2(mix(a.right(), b.right()), mix(a.bottom(), b.bottom())));
++        if k > 0.001 {
++            cover = Some(lerp_rect(sleeve, full));
++        }
++        // The name: beside the sleeve in the header, under the artwork when it is out.
++        title_pos = pos2(mix(x0 + 52.0 + 14.0, x0), mix(top + 4.0, title_y));
++        title_w = mix(x1 - (x0 + 52.0 + 14.0) - 100.0, x1 - x0 - 100.0);
++        star_c = [pos2(x1 - 20.0 - 46.0, mix(top + 26.0, title_y + 27.0)), pos2(x1 - 20.0, mix(top + 26.0, title_y + 27.0))];
++        if panel_vis > 0.001 {
 +            // Left alone, the controls fade and the words take their room: the panel runs on
 +            // to the foot of the screen and shows many more lines to come.
-+            let foot = if tab == NpTab::Lyrics && crate::layout::player_resting() { r.bottom() - 8.0 } else { seek_y - 20.0 };
++            let foot = if panel_tab == NpTab::Lyrics && !art && crate::layout::player_resting() { r.bottom() - 8.0 } else { seek_y - 20.0 };
 +            panel = Some(Rect::from_min_max(pos2(r.left() + 16.0, top + 52.0 + 14.0), pos2(r.right() - 16.0, foot)));
 +        }
 +    } else {
@@ -3678,7 +3872,8 @@ index 0000000..14de7b0
 +    // the tap that wakes them cannot press one. With the lyrics off only the system bars go.
 +    let calm = if upright {
 +        let awake = ctx.animate_bool_with_time(egui::Id::new("np-rest-k"), !crate::layout::player_resting(), 0.4);
-+        if tab == NpTab::Lyrics { awake } else { 1.0 }
++        // Coming back from the words, the buttons rise along with the artwork.
++        if panel_tab == NpTab::Lyrics { awake + (1.0 - awake) * k } else { 1.0 }
 +    } else {
 +        fx::calm(&ctx)
 +    };
@@ -3691,21 +3886,26 @@ index 0000000..14de7b0
 +    let title_k = if upright || art { 1.0 } else { calm };
 +
 +    // The artwork. Upright and showing the art alone it runs full bleed and fades out at its
-+    // foot; with a panel open (or sideways) it is a small rounded sleeve.
++    // foot; with a panel open (or sideways) it is a small rounded sleeve. Upright the two are
++    // one picture that grows from the sleeve into the full artwork and back.
++    let full_px = (full.width().max(full.height()) * ctx.pixels_per_point()) as u32;
 +    if let Some(c) = cover.filter(|_| !video) {
 +        if upright {
-+            faded_cover(ui, c, track);
++            // The foot starts to dissolve in the second half of the move, so the artwork
++            // ends exactly as it was drawn before.
++            faded_cover(ui, c, track, 0.45 * smooth((k - 0.5) / 0.5), 9.0 * (1.0 - k), full_px);
 +        } else {
 +            widgets::paint_cover_xfade(ui, egui::Id::unique("np-phone-cover"), c, &track.thumbs, 18.0, 1.0);
 +        }
 +    }
-+    if upright && !art && !video {
-+        let thumb = Rect::from_min_size(pos2(x0, r.top() + 34.0), Vec2::splat(52.0));
-+        widgets::paint_cover_xfade(ui, egui::Id::unique("np-phone-thumb"), thumb, &track.thumbs, 9.0, 1.0);
++    if upright && !video && k <= 0.001 {
++        widgets::paint_cover_xfade(ui, egui::Id::unique("np-phone-thumb"), sleeve, &track.thumbs, 9.0, 1.0);
++        // The artwork waits ready, so the sleeve can grow into it without a blank picture.
++        widgets::preload_cover(&ctx, &track.thumbs, full_px);
 +        // With the words up, a tap on the small sleeve puts them away (the button below
 +        // still brings them back).
 +        if tab == NpTab::Lyrics {
-+            let back = ui.interact(thumb, ui.scope_id().with("np-phone-thumb-tap"), Sense::click());
++            let back = ui.interact(sleeve, ui.scope_id().with("np-phone-thumb-tap"), Sense::click());
 +            if widgets::named(back, "Hide lyrics").clicked() {
 +                app.np_tab = NpTab::Art;
 +                ctx.request_repaint();
@@ -3765,7 +3965,11 @@ index 0000000..14de7b0
 +    }
 +
 +    // The song's name and the two buttons.
-+    let (title_font, artist_font, artist_dy) = if upright && art { (theme::semibold(22.0), theme::regular(17.0), 30.0) } else { (theme::semibold(18.0), theme::regular(14.5), 25.0) };
++    let (title_font, artist_font, artist_dy) = if upright {
++        (theme::semibold(18.0 + 4.0 * k), theme::regular(14.5 + 2.5 * k), 25.0 + 5.0 * k)
++    } else {
++        (theme::semibold(18.0), theme::regular(14.5), 25.0)
++    };
 +    text_at(ui, title_pos, &track.title, title_font, theme::with_alpha(theme::text(), title_k), title_w.max(60.0));
 +    let artist_at = text_at(ui, pos2(title_pos.x, title_pos.y + artist_dy), &track.artist_line(), artist_font.clone(), theme::with_alpha(theme::text_dim(), title_k), title_w.max(60.0));
 +    // A tap on an artist's name opens their page, and the player steps aside.
@@ -3793,7 +3997,10 @@ index 0000000..14de7b0
 +    if let Some(p) = panel {
 +        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(p));
 +        rui.set_clip_rect(p.intersect(ui.clip_rect()));
-+        match tab {
++        if panel_vis < 0.999 {
++            rui.multiply_opacity(panel_vis);
++        }
++        match panel_tab {
 +            NpTab::Lyrics => lyrics_panel(app, &mut rui, p, now, false, karaoke::Surface::Player),
 +            _ => shell::queue_list(app, &mut rui, "np", false),
 +        }
@@ -3915,12 +4122,14 @@ index 0000000..14de7b0
 +    ctx.data_mut(|d| d.insert_temp(id, st));
 +}
 +
-+/// The cover across the whole top, opaque down to 55% of its height and then fading to nothing,
-+/// so it dissolves into the backdrop behind it. Drawn as horizontal strips, each with its own
-+/// alpha, because the cover painter takes one tint.
-+fn faded_cover(ui: &mut Ui, cover: Rect, track: &crate::model::Track) {
++/// The cover across the top, opaque down to where its foot starts to fade and then fading to
++/// nothing, so it dissolves into the backdrop behind it. `fade` is the share of its height the
++/// fade takes (0.45 when fully out, 0 while it is still a sleeve), `radius` its corners and
++/// `px` the one size it is fetched at. Drawn as horizontal strips, each with its own alpha,
++/// because the cover painter takes one tint.
++fn faded_cover(ui: &mut Ui, cover: Rect, track: &crate::model::Track, fade: f32, radius: f32, px: u32) {
 +    const STEPS: usize = 48;
-+    let fade = cover.height() * 0.45;
++    let fade = cover.height() * fade.clamp(0.0, 0.45);
 +    let split = cover.bottom() - fade;
 +    let tint = |a: f32| {
 +        let a = (a.clamp(0.0, 1.0) * 255.0) as u8;
@@ -3928,7 +4137,10 @@ index 0000000..14de7b0
 +    };
 +    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(cover));
 +    c.set_clip_rect(Rect::from_min_max(cover.min, pos2(cover.right(), split)));
-+    widgets::paint_cover_fill(&c, cover, &track.thumbs, tint(1.0));
++    widgets::paint_cover_morph(&c, cover, &track.thumbs, radius, tint(1.0), px);
++    if fade < 1.0 {
++        return;
++    }
 +    // The strips meet edge to edge: any overlap is drawn twice and shows as a line.
 +    let edge = |i: usize| split + fade * i as f32 / STEPS as f32;
 +    for i in 0..STEPS {
@@ -3936,7 +4148,7 @@ index 0000000..14de7b0
 +        let a = 1.0 - t * t * (3.0 - 2.0 * t);
 +        let (top, bottom) = (edge(i), edge(i + 1));
 +        c.set_clip_rect(Rect::from_min_max(pos2(cover.left(), top), pos2(cover.right(), bottom)));
-+        widgets::paint_cover_fill(&c, cover, &track.thumbs, tint(a));
++        widgets::paint_cover_morph(&c, cover, &track.thumbs, radius, tint(a), px);
 +    }
 +}
 +
@@ -5331,7 +5543,7 @@ index dd5e346..0fa7bdd 100644
      });
  }
 diff --git a/src/ui/responses.rs b/src/ui/responses.rs
-index 74a85d6..d8bd589 100644
+index 74a85d6..78f57dd 100644
 --- a/src/ui/responses.rs
 +++ b/src/ui/responses.rs
 @@ -4,7 +4,7 @@ use std::collections::HashSet;
@@ -5343,7 +5555,22 @@ index 74a85d6..d8bd589 100644
  
  use crate::audio::{AudioCmd, AudioEvent};
  use crate::backend::{Req, Resp};
-@@ -98,6 +98,24 @@ impl App {
+@@ -13,6 +13,14 @@ use crate::ytm::HomePage;
+ 
+ use super::{Action, App, Dialog, HomeState, LibTab, MixFrom, Page, PlayingAs, Repeat, dev_var};
+ 
++/// How long a song may wait to start before the player stops spinning.
++const BUFFERING_GIVE_UP: f64 = 60.0;
++
++thread_local! {
++    /// The generation that is being waited on and when the wait began.
++    static WAITING: std::cell::Cell<(u64, f64)> = const { std::cell::Cell::new((0, 0.0)) };
++}
++
+ impl App {
+     pub(super) fn pump(&mut self, now: f64) {
+         let cover = self.media_cover.lock().unwrap().take();
+@@ -98,9 +106,47 @@ impl App {
                  MediaControlEvent::Toggle => self.toggle(),
                  MediaControlEvent::Next => self.next(),
                  MediaControlEvent::Previous => self.prev(),
@@ -5368,6 +5595,29 @@ index 74a85d6..d8bd589 100644
                  _ => {}
              }
          }
++        // A song that never starts (a stream that stalled, a lookup that hung) must not leave
++        // the player spinning for ever: after a minute say so, and let Play try it again.
++        // (Not when it did start and the app was simply out of sight, with no frame to notice.)
++        let started = self.playing() && self.audio.status.playing_gen.load(Ordering::Relaxed) == self.generation;
++        if self.buffering && !started {
++            let (generation, since) = WAITING.get();
++            let since = if generation == self.generation {
++                since
++            } else {
++                WAITING.set((self.generation, now));
++                now
++            };
++            if now - since > BUFFERING_GIVE_UP {
++                log::warn!("generation {} never started in {BUFFERING_GIVE_UP} s; giving up on it", self.generation);
++                self.buffering = false;
++                self.resume_at = Some(Duration::ZERO);
++                self.resume_counts = false;
++                self.toast("This song isn't starting. Press play to try again.");
++            }
++        }
+         // `playing` can still be the last song's for a frame after a stop: only this
+         // generation having started ends the wait.
+         if self.buffering && self.playing() && self.audio.status.playing_gen.load(Ordering::Relaxed) == self.generation {
 diff --git a/src/ui/shell.rs b/src/ui/shell.rs
 index 3b3cac7..ffd8d00 100644
 --- a/src/ui/shell.rs
@@ -6932,7 +7182,7 @@ index 06177c3..1f55e63 100644
          spotify_account_row(app, ui, &account, false);
          super::pages::divider(ui);
 diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
-index ff86531..d969626 100644
+index ff86531..6bc2206 100644
 --- a/src/ui/widgets.rs
 +++ b/src/ui/widgets.rs
 @@ -226,17 +226,46 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill
@@ -6993,7 +7243,27 @@ index ff86531..d969626 100644
          return 1.0;
      }
      let p = pressed(ui.ctx(), resp);
-@@ -1216,10 +1245,21 @@ impl PopupRim for egui::Popup<'_> {
+@@ -655,6 +684,19 @@ pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
+     paint_remote(ui, &url, rect, 0.0, Rect::from_center_size(uv.center(), size), tint);
+ }
+ 
++/// [`paint_cover_fill`] with rounded corners, at a fetch size the caller fixes. A cover that
++/// grows from a small sleeve into a full-width picture must ask for one size the whole way:
++/// every new size is a new download, blank until it arrives.
++pub fn paint_cover_morph(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, tint: Color32, px: u32) {
++    let px = fetch_px(px).clamp(200, 1200);
++    let Some(t) = pick_thumb(thumbs, px) else { return };
++    let uv = t.square_uv();
++    let aspect = rect.width() / rect.height().max(1.0);
++    let size = if aspect >= 1.0 { vec2(uv.width(), uv.height() / aspect) } else { vec2(uv.width() * aspect, uv.height()) };
++    let url = steady_url(ui.ctx(), &t.url, px, true);
++    paint_remote(ui, &url, rect, radius, Rect::from_center_size(uv.center(), size), tint);
++}
++
+ /// Start loading a cover at `px` without drawing it, so it's ready when it appears.
+ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
+     let px = fetch_px(px);
+@@ -1216,10 +1258,21 @@ impl PopupRim for egui::Popup<'_> {
          let ctx = self.ctx().clone();
          let shown = self.show(content);
          if let Some(menu) = &shown {
@@ -7019,7 +7289,7 @@ index ff86531..d969626 100644
          }
          shown
      }
-@@ -1285,8 +1325,16 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
+@@ -1285,8 +1338,16 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
      }
      match crate::downloads::path(&t.id) {
          Some(path) => {
@@ -7038,7 +7308,7 @@ index ff86531..d969626 100644
              }
          }
          None => {
-@@ -1298,9 +1346,73 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
+@@ -1298,9 +1359,73 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
  }
  
  /// Soft drop shadow under a rounded rect (e.g. artwork).
@@ -7114,7 +7384,7 @@ index ff86531..d969626 100644
  }
  
  /// Colored ambient halo / drop shadow under artwork.
-@@ -1534,7 +1646,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
+@@ -1534,7 +1659,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
          t.plays.map(|n| format!("{} plays", crate::backend::compact(n)))
      };
      let mid = wide && !o.sub_album && (o.show_album || o.artist_col);
@@ -7127,7 +7397,7 @@ index ff86531..d969626 100644
          (true, true, _) => (avail * 0.45, None, Some(x + avail * 0.5)),
          (true, false, Some(_)) => (avail * 0.45, Some(x + avail * 0.82), Some(x + avail * 0.5)),
          (true, false, None) => (avail * 0.55, None, Some(x + avail * 0.6)),
-@@ -1574,6 +1690,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
+@@ -1574,6 +1703,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
      if let Some(px) = plays_x
          && let Some(p) = &plays
      {
@@ -7137,7 +7407,7 @@ index ff86531..d969626 100644
          ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), theme::text_dim());
      }
      if let Some(ax) = album_x {
-@@ -1693,6 +1812,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
+@@ -1693,6 +1825,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
      next as f32 * step
  }
  
@@ -7215,7 +7485,7 @@ index ff86531..d969626 100644
  /// Horizontal scroller that animates between aligned pages of cards or song columns.
  pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
      let sid = egui::Id::unique(("hscroll", id));
-@@ -1718,7 +1908,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1718,7 +1921,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
          target = Some(t);
          ui.ctx().data_mut(|d| d.insert_temp(target_id, t));
      }
@@ -7231,7 +7501,7 @@ index ff86531..d969626 100644
      if let Some(t) = target {
          let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::SPEED);
          area = area.horizontal_scroll_offset(v);
-@@ -1726,8 +1924,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1726,8 +1937,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
              ui.ctx().data_mut(|d| d.remove::<f32>(target_id));
          }
      }
