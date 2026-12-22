@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 76adaa62254d55adff362c08515642c77ea5477e..ac2792534f169f6d161ac7bc634d3a4b115c23f3 100644
+index 76adaa62254d55adff362c08515642c77ea5477e..02081bd8d5e4ff58f95d103b6019bf1567b44046 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -5,6 +5,13 @@ edition = "2024"
@@ -84,7 +84,7 @@ index 76adaa62254d55adff362c08515642c77ea5477e..ac2792534f169f6d161ac7bc634d3a4b
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
-@@ -101,5 +116,71 @@ panic = "unwind"
+@@ -101,5 +116,70 @@ panic = "unwind"
  [profile.dev.package."*"]
  opt-level = 2
  
@@ -106,7 +106,6 @@ index 76adaa62254d55adff362c08515642c77ea5477e..ac2792534f169f6d161ac7bc634d3a4b
 +# `media.dex` (the media session's Java) is built into this folder by the workflow.
 +assets = "android-assets"
 +# The version the system compares: bump it with each build, so an APK is always "newer".
-+version_code = 26122203
 +
 +# Signed with one fixed key (seven-debug.keystore, next to this file) instead of the throwaway
 +# debug key a fresh build machine makes every time. The same key on every build is what lets
