@@ -84,7 +84,7 @@ index 76adaa6..4e392aa 100644
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
-@@ -101,5 +116,58 @@ panic = "unwind"
+@@ -101,5 +116,71 @@ panic = "unwind"
  [profile.dev.package."*"]
  opt-level = 2
  
@@ -105,6 +105,19 @@ index 76adaa6..4e392aa 100644
 +resources = "res"
 +# `media.dex` (the media session's Java) is built into this folder by the workflow.
 +assets = "android-assets"
++# The version the system compares: bump it with each build, so an APK is always "newer".
++version_code = 26122201
++
++# Signed with one fixed key (seven-debug.keystore, next to this file) instead of the throwaway
++# debug key a fresh build machine makes every time. The same key on every build is what lets
++# a new APK install over the old one as an update, with no uninstall in between.
++[package.metadata.android.signing.dev]
++path = "seven-debug.keystore"
++keystore_password = "android"
++
++[package.metadata.android.signing.release]
++path = "seven-debug.keystore"
++keystore_password = "android"
 +
 +[[package.metadata.android.uses_permission]]
 +name = "android.permission.INTERNET"
@@ -143,6 +156,66 @@ index 76adaa6..4e392aa 100644
 +
  [build-dependencies]
  winresource = "0.1.31"
+diff --git a/seven-debug.keystore b/seven-debug.keystore
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0734e14a4feb2d396f0e9d7f864de6c2233e457
+GIT binary patch
+literal 2682
+zcma);X*AT00>)>?%rNsBjeTcSc9Xw-2t~pmOUafs`z|EAOqQ~%EUzd_h<EIfjGYvT
+zY}rCXma&aUWA~nW?mfNde!BPLbDrhn?>qnj83X~-0R$ulj*y7cjiaH!^x%8~k{L=s
+zq5uLC0T5vA|7F2ypafV2K!BA21XwZrkN>n7kzhzZ0d^T6z*GU3-whZFumo`bNJc;s
+z%4R0Xw4_rN6#I$`rej7mW=~DLD++;#q9I@mzzApf_aX!V0|ESSgngVY*qIIrmVlzc
+z;zp%0lzz9cI<O<mfOil|fPVf~n$E0^exwA?YhQET&I9oA+hH!tI+&i#wF{YfUz7GI
+z>(~(y^ti@Vy{DP1)z>?*L|vjHUhL9yh2U;56$`QL!EYsFj`NQ&#bwxwLMOtLS3%^*
+zQYmajM?XfCc%9C18Ff7md#2Sa8+?u9(+~`YmQ<FSRamgN$YaC@BI$Nx@DRm~Za;#S
+zq@u@ZQ#*=1aVm`7Ygb}kWzgr#ugP;W%}Isy3bhLJX>^J<f{#1-mgW>_PZ(Y5%+F^O
+zTa1PACcV9Ub9yEpmt7E^yn4K)9vdg6_Az|Mc|Ao#aY#iAJ)ij{%t!bQM-kuP!>F9H
+zAcjV0?fkoFvWJyu4ZD3KdmSgkUN-M(B*z01yCx#J*C{n7EnO`)OuH|<sg)-%K4QxM
+zXx+;)eG$?YVpu_LKVH#Ob=ZpL>UV`1;wNq~HJk=WoDz$N9LlGRNuh%i#B}k7MB1Nq
+zSq~Ic+-uXq?GE_@J{Beqe^yA_dC4Yz+4<xR-n(e){8C)0@flK51m{zY+AS^G@PT^i
+z6t>h|es=wNAq#@<DU8JB$(P|UNPgwke}){7c9*iHyPF~*fP-tn12~80<oxwo{9>7h
+zYV6c%&lO^Ea{Q4oD-_=P27P|oWP5O*!-OindLcwQnqa9d2St4!=#Lp*o#xRpT%I&-
+zlcP?kS&{aZlZm}cs`p)-Q=MPig{p<;ff=`d+51B0u9Yc0r$?q4=*GNWGic16BO`Qg
+zahfWLQQR}oIA~HZqhK}8H|w#AZLoh)pWu!1HHJVzVCv5h;vmqZA4J>lr^!g>y6n0x
+zsNj8z{_04(D%#d5`xv{ZD1QsWGGMB=!|TN7|BZ#uTt*>1vI*?N_SrfvHRN_(h<)Me
+z74d8ocjsr}9k`J5PN>$~0U!PNN$HVi+2M6NY^ZL{a)Y!!8)(5jhH?Mpqa>E@P!995
+zVb`v|O8UQh2D#>>zd9I^&ud*OFk)U^#BHAMCLJDBKjNzP{rXMv#%fqcFW7Dc@?ap>
+z$^ZVMoi&gzCPR$M1MM3#i)gDzXWsFB7%W>N&V%UF@OsCB#H7r6O4g^Zu;wIVsiI-S
+z4~n$kZ*isz>6CrwR|#AWjc^uNk6y!%7{}JT|C(Z`yuVBO)*D1Rqi-Q7-C1%oFE}@`
+z*FweZflxMn4p}}PC-vcp=4}r^e~sTk`OAo`-l4e`Tgj_qa=vM##xtym+s>KUAAV}@
+zddaUAFJ(5&Z*7*|`|zqWkl4S$E<*NbouH;V83b=OrL<RCGzoc3bi81`;|BM;y4m}(
+zu_<=&Aq!zsD|-)|lG7wwHINA#viW`=K<VmW(f&uW=X`d`^Mj_NU<ux6E6`Dw>-zf;
+zMvSTcb>E~c0X+iGwLHF%FNc(~w9N)1WqQPOSc{c8bkGuTPN~cI5%oiAr>EK}ei;>c
+zB21spv|H5qwT(>`LT2C^_e<8>g5YIRXDLK88~z>fm13j2vKFbY)d7<Tl=)dayD9ko
+zQmG}Tv}2q#fn~2xJF)}GAKWtR5neH8*yw9zuHa^-*2U_nG;tsT7d<01meyRz*E8~T
+z`^lL2X(30QrbZUi=PTxp1RghrN)uHL#!D-AD4*m_*uLvB^NFT*y%CH}$ZA-SV53N9
+z%3KGqzj29RlfeiGfE++RASaMN$QR@easoMloI$ricR{WoPmnVx1Q7Zs&Mw0SWifU4
+zcE-pkDJv<<%Hia33IG5Qpc=nJ^zeKFR2CpWFF?Q`fB+T!#{vH@a08@!*on{7mML$a
+z4PV-WKwGyd%>M&!lhFa)D+bi_pUAcmR`H?C_X%{>4Fmb!+~FA}eo@NByRpFVqixte
+zpJOG75vnPXcN;y3rSND)w7%F-KyEZiOw?CT(M&a`&t<t7yG|PERCxAXGPM}!Z+`?C
+zI|D`<7J}+TlCZ621xMOPW9FqA4v*k9o5|gw%PNZ{AR&e#S<Sbi&NdE|9-q#)sfOCs
+z<C9%LJ+ZzG?!Q~k!ef4sQ``ZcDWyJ8OnG*B_m=eR?T#?-B+eMS>)mW0ApwM&lRkY^
+zes}bpOYU;pCxJ*SC5e{Ss*f?xMtu=W^i+#{290bwOQoB39)hn_Ls7wy$!~|*$ikMA
+zP6guj5B9WFQg&iUZqZfQ?O#PV_i;*eOs7qbS&ke;<H1JxM^h<fKgp8cZ@K36dxLbG
+zbQ0?&>#ryDq>O1TVj_58PH&Q<_~?7>XO&&dPQo~0MY~M&OOyLCfJDR{_uS55iTM76
+zuY<@6k>!#*g2r6_J?4&oj3KP;#(2N1QLDbopG}iru}t-$*r(6T8#ZjL2e)Q)o%oV#
+zksgXORLV8?xo9Qfvc>A=nYE#f@*A~vR!#uzldSsw!uyFMv=Etf=*EOY_n;vx|BJo_
+z&phIu^nrlAOgTm}GN<Mqm{XP`O1eKZlGZ~!OKE>W`o;QGx^%@|T9Bc|c(kyw@6_~=
+zbvM)rwdY`9qbGj(NxT@3-C}(bDUN|-v;whAYKxUSzC6ADF=DJ{0W}~jP!%&Rm+l+I
+zsQ>XWD9wQDZCgkjW2N-LOHKASG3g7U*36cx1%847UkB{GdRaWj)C!Ib%eriWs?Jr!
+z@2pm)vy<3r`99xBtLbp_s(~j|ViUA;I^v^sFOqw>&BgjS8oY_WvNR97Oe~TOw%<mg
+zRIlO9RuiI761GN5=e;4^4#(;kZdHw+89EUQIN-_8*3v(2>=^N15r)94&4?FPwhm@I
+zMWsSxqXQXA*IL{QmzQgL?{n^yNiYVaCKVn%H|gF}477`>k8k(&DAJp<#f7KR3dgsa
+zMNSfUqk|syIB9YhbbH)fa^`sX5lgA4oL${5xz$nCwRNSUd8{cB@q;3%z7w!(9iAWk
+za<45p3_yPnL*Or5DZd&+o1;4xG==V3?sJS<q`H_~7-f0quak~gtomv7)N=H3fo;K&
+zO&+6hF;sY@xJ=&qy)h`BiDzHz5ExY{@REhiK5A<-N^BY1m6^TK%w64$tLq3@d42Zv
+zM4zosd7Hyw20GH_67Nq=D*cE`iuEPGKU+(RqZ~EUaeLD>1xg<Xz%@VyK>hw>5HJh`
+z#W)6YLMtxn7}is1Z(2crVW~=Oa@(zHOZ+doR+e{j_@QjVU;A4;F)j~sBH~BlkIfRw
+Ly|P>Wg^a%ehmXs6
+
+literal 0
+HcmV?d00001
+
 diff --git a/src/android/discord.rs b/src/android/discord.rs
 new file mode 100644
 index 0000000..e7e6562
@@ -2128,13 +2201,14 @@ diff --git a/src/i18n.rs b/src/i18n.rs
 index 5e79370..d03d0b8 100644
 --- a/src/i18n.rs
 +++ b/src/i18n.rs
-@@ -214,6 +214,9 @@ const TABLE: &[(&str, &str)] = &[
+@@ -214,6 +214,10 @@ const TABLE: &[(&str, &str)] = &[
      ("Share", "Bagikan"),
      ("Download", "Unduh"),
      ("Show in folder", "Tampilkan di folder"),
 +    ("Save a copy", "Simpan salinan"),
 +    ("Saved a copy", "Salinan tersimpan"),
 +    ("Delete from device", "Hapus dari perangkat"),
++    ("Fast scroll", "Gulir cepat"),
      ("Remove like", "Batal suka"),
      ("Remove from playlist", "Hapus dari playlist"),
      ("Remove from library", "Hapus dari pustaka"),
@@ -3178,7 +3252,16 @@ index 82ee8f5..e1f1c68 100644
      NewPlaylist(Vec<Track>),
      EditPlaylist,
      /// The open playlist's collaboration settings.
-@@ -1504,11 +1508,8 @@ impl App {
+@@ -1052,6 +1056,8 @@
+     np_gradient: bool,
+     /// The Home carousel keeps its blurred-artwork ground; off, it wears the player's gradient.
+     hero_blur: bool,
++    /// The slim scroll thumb on the right edge of pages that scroll. On by default.
++    fast_scroll: bool,
+     /// First launch ever (nothing saved yet): the defaults only a new install gets are set once.
+     fresh: bool,
+     /// Watches the connection (started on the first frame) and holds the offline notice's state.
+@@ -1504,11 +1510,8 @@ impl App {
              help_open: false,
              // First launch of a newer version than last time: show what changed.
              // YTM_WHATS_NEW=1 shows the card for this version regardless.
@@ -3192,7 +3275,15 @@ index 82ee8f5..e1f1c68 100644
              restart_for_update: false,
              proxy_saved: crate::proxy::active().clone(),
              proxy_mode: crate::proxy::active().clone(),
-@@ -1697,8 +1698,9 @@ impl App {
+@@ -1604,6 +1607,7 @@
+             idle_open: get("idle_open").and_then(|v| v.parse().ok()).filter(|v| IDLE_OPEN_CHOICES.iter().any(|(s, _)| s == v)).unwrap_or(60),
+             np_gradient: get("np_gradient").is_none_or(|v| v == "1"),
+             hero_blur: get("hero_blur").is_some_and(|v| v == "1"),
++            fast_scroll: get("fast_scroll").is_none_or(|v| v == "1"),
+             fresh: get("anim_bg").is_none(),
+             net: None,
+             swipe_nav: get("swipe_nav").is_some_and(|v| v == "1"),
+@@ -1697,8 +1701,9 @@ impl App {
              lyrics_extras: None,
              lyrics_share: None,
              extras_asked: None,
@@ -3204,7 +3295,7 @@ index 82ee8f5..e1f1c68 100644
              lyric_prefs: lyric_prefs::Prefs::load(&get),
              lyric_view: Default::default(),
              sidebar_lyric_view: Default::default(),
-@@ -1826,6 +1828,33 @@ impl App {
+@@ -1826,6 +1831,33 @@ impl App {
          self.page_loaded();
      }
  
@@ -3238,7 +3329,7 @@ index 82ee8f5..e1f1c68 100644
      fn nav_back(&mut self) {
          if self.np_open {
              self.np_open = false;
-@@ -2306,7 +2335,14 @@ impl App {
+@@ -2306,7 +2338,14 @@ impl App {
      /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
      /// edge on, and a little more for its shadow.
      fn bar_height(&self) -> f32 {
@@ -3254,7 +3345,7 @@ index 82ee8f5..e1f1c68 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2424,20 @@ impl App {
+@@ -2388,8 +2427,20 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -3275,7 +3366,7 @@ index 82ee8f5..e1f1c68 100644
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2609,11 @@ impl eframe::App for App {
+@@ -2561,8 +2612,11 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -3287,7 +3378,7 @@ index 82ee8f5..e1f1c68 100644
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2623,7 @@ impl eframe::App for App {
+@@ -2572,7 +2626,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -3296,7 +3387,7 @@ index 82ee8f5..e1f1c68 100644
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2652,9 @@ impl eframe::App for App {
+@@ -2601,6 +2655,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -3306,7 +3397,7 @@ index 82ee8f5..e1f1c68 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2668,9 @@ impl eframe::App for App {
+@@ -2614,7 +2671,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -3317,7 +3408,7 @@ index 82ee8f5..e1f1c68 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2682,7 @@ impl eframe::App for App {
+@@ -2626,7 +2685,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -3326,7 +3417,7 @@ index 82ee8f5..e1f1c68 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2693,7 @@ impl eframe::App for App {
+@@ -2637,7 +2696,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -3335,7 +3426,7 @@ index 82ee8f5..e1f1c68 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2712,13 @@ impl eframe::App for App {
+@@ -2656,6 +2715,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -3349,7 +3440,7 @@ index 82ee8f5..e1f1c68 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2743,15 @@ impl eframe::App for App {
+@@ -2680,13 +2746,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -3369,7 +3460,7 @@ index 82ee8f5..e1f1c68 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2762,7 @@ impl eframe::App for App {
+@@ -2697,6 +2765,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -3377,7 +3468,7 @@ index 82ee8f5..e1f1c68 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2777,11 @@ impl eframe::App for App {
+@@ -2711,7 +2780,11 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -3390,7 +3481,7 @@ index 82ee8f5..e1f1c68 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2834,20 @@ impl eframe::App for App {
+@@ -2764,6 +2837,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -3411,6 +3502,14 @@ index 82ee8f5..e1f1c68 100644
          // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
+@@ -2940,6 +3027,7 @@
+         storage.set_string("idle_open", self.idle_open.to_string());
+         storage.set_string("np_gradient", b(self.np_gradient));
+         storage.set_string("hero_blur", b(self.hero_blur));
++        storage.set_string("fast_scroll", b(self.fast_scroll));
+         storage.set_string("swipe_nav", b(self.swipe_nav));
+         storage.set_string("auto_updates", b(self.auto_updates));
+         storage.set_string("swipe_invert", b(self.swipe_invert));
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
 index a21bc7b..271a051 100644
 --- a/src/ui/nowplaying.rs
@@ -4659,10 +4758,16 @@ index dc7250f..e56422f 100644
      // Cards entering one after another (see `fx::enter`) count from the page's opening.
      super::fx::begin_page(ui.ctx(), if soft { 99.0 } else if app.page_changed < 0.0 { 0.0 } else { now - app.page_changed });
      let page = app.page.clone();
-@@ -115,12 +159,35 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -115,12 +159,41 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
      // its first frame, and the backdrop glow that follows it must not shrink with it.
      let panel_right = ui.max_rect().right();
      ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("page-panel-right"), panel_right));
++    // Fast scroll held: the page goes where the thumb is.
++    let fast_id = egui::Id::new(("fast-scroll-to", &page));
++    if let Some(y) = ui.ctx().data(|d| d.get_temp::<f32>(fast_id)) {
++        ui.ctx().data_mut(|d| d.remove::<f32>(fast_id));
++        area = area.vertical_scroll_offset(y);
++    }
 -    let out = area.show(ui, |ui| {
 +    // Android: the page scrolls the window's whole height, under the status bar and the gesture
 +    // bar, while its first row still stands below the status bar and its last one clears the
@@ -4697,7 +4802,7 @@ index dc7250f..e56422f 100644
          ui.add_space(18.0 * (1.0 - t));
          // The sidebar's other entries, for the pages the Library tab owns.
          if super::tabbar::lit_tab(&page) == Some(2) {
-@@ -142,14 +209,26 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -142,14 +215,26 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
              Page::Transfer => super::transfer::page(app, ui, now),
          }
          // Room to scroll the last rows clear of the player's frosted strip.
@@ -4728,7 +4833,7 @@ index dc7250f..e56422f 100644
          super::fx::profile_button(app, ui, corner);
      }
      // Rows scrolling out of sight soften into the page's own ground at the edges.
-@@ -158,20 +237,36 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -158,20 +243,44 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
          let r = out.inner_rect;
          let off = out.state.clamped_offset().y;
          let room = (out.content_size.y - r.height()).max(0.0);
@@ -4769,10 +4874,18 @@ index dc7250f..e56422f 100644
 -    selection_bar(app, ui.ctx(), &page, out.inner_rect);
 +
 +    selection_bar(app, ui.ctx(), &page, safe);
++    // Fast scroll: a thumb on the right edge to run through a long page. It stands between the
++    // status bar and the bottom stack (the tab bar and the player, in portrait the whole stack).
++    if app.fast_scroll
++        && let Some(y) = fast_scroll(ui, out.id, out.state.clamped_offset().y, out.content_size.y, out.inner_rect.height(), safe, app.bar_height() + 6.0)
++    {
++        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("fast-scroll-to", &page)), y));
++        ui.ctx().request_repaint();
++    }
      // Infinite scroll on home: fetch the next shelves when nearing the bottom.
      if page == Page::Home {
          let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
-@@ -225,6 +320,7 @@ impl Rows {
+@@ -225,6 +334,7 @@ impl Rows {
              queue_move: None,
              artist_col: false,
              sub_album: false,
@@ -4780,7 +4893,7 @@ index dc7250f..e56422f 100644
          }
      }
  }
-@@ -468,7 +564,8 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
+@@ -468,7 +578,8 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
                  ui.set_width(col_w);
                  ui.vertical(|ui| {
                      for (i, t) in col.iter().enumerate() {
@@ -4790,7 +4903,7 @@ index dc7250f..e56422f 100644
                          if track_row(ui, t, &o, acts).clicked() {
                              picked = Some(c * rows + i);
                          }
-@@ -851,18 +948,30 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+@@ -851,18 +962,30 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
  // ------------------------------------------------------------------ home
  
  fn home(app: &mut App, ui: &mut Ui, now: f64) {
@@ -4827,7 +4940,7 @@ index dc7250f..e56422f 100644
      // Apple's Home has no banner: its lead shelf is a run of portrait tiles, and every
      // shelf after it takes the shape its own cards ask for.
      let rows = Rows::new(app, now);
-@@ -898,7 +1007,10 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -898,7 +1021,10 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                      acts.push(Action::SeeAll(s.clone()));
                  }
                  let nudge = r as i32 - l as i32;
@@ -4839,7 +4952,7 @@ index dc7250f..e56422f 100644
                  lead = false;
                  let tile = feed_tile(ui, shape);
                  // Apple moves the sleeves of a whole run, not only the one under the
-@@ -1308,7 +1420,7 @@ fn browse_grid(app: &mut App, ui: &mut Ui, id: &str, title: &str, tiles: &[crate
+@@ -1308,7 +1434,7 @@ fn browse_grid(app: &mut App, ui: &mut Ui, id: &str, title: &str, tiles: &[crate
      }
      let width = ui.available_width();
      let cols = feed_columns(width, Shape::Wide).clamp(2, 5);
@@ -4848,7 +4961,7 @@ index dc7250f..e56422f 100644
      let h = (w / 4.0).max(76.0);
      let acts = &mut app.actions;
      for (i, chunk) in tiles.chunks(cols).enumerate() {
-@@ -1472,19 +1584,37 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
+@@ -1472,19 +1598,37 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
      if !tops.is_empty() {
          ui.label(RichText::new("Top Results").font(theme::bold(24.0)));
          ui.add_space(12.0);
@@ -4898,7 +5011,7 @@ index dc7250f..e56422f 100644
      }
      card_row_plain(ui, "s-artists", "Artists", &r.artists, acts);
      card_row_plain(ui, "s-albums", "Albums", &r.albums, acts);
-@@ -1631,9 +1761,14 @@ fn page_wash(app: &App, ui: &mut Ui, id: &str) {
+@@ -1631,9 +1775,14 @@ fn page_wash(app: &App, ui: &mut Ui, id: &str) {
      // stands in for where the page begins.
      // Long enough to run past the fold: the fade spends itself across the whole top of
      // the window instead of ending on a line halfway down a short page.
@@ -4916,7 +5029,7 @@ index dc7250f..e56422f 100644
  }
  
  fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
-@@ -1644,7 +1779,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1644,7 +1793,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      if app.opened(id).is_none() {
          // The wash of the page just left stays up while this one loads.
          page_wash(app, ui, id);
@@ -4925,7 +5038,7 @@ index dc7250f..e56422f 100644
          return;
      }
      let rows = Rows::new(app, now);
-@@ -1680,13 +1815,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1680,13 +1829,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut start_select = false;
      let mut stop_select = false;
      ui.add_space(18.0);
@@ -4942,7 +5055,7 @@ index dc7250f..e56422f 100644
          } else {
              // The last page's cover stays up until this one's has arrived, then dissolves into
              // it: a bare placeholder for a frame or two read as a flash between playlists.
-@@ -1695,11 +1830,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1695,11 +1844,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
          if let Some(s) = &sprite {
              widgets::paint_motion(ui, img, theme::card_radius() + 2.0, s);
          }
@@ -4957,7 +5070,7 @@ index dc7250f..e56422f 100644
              // A logo the listener dropped on this release takes the name's place.
              let logo = crate::album_logo::has_logo(app.backend.data_dir(), id);
              if logo {
-@@ -1707,7 +1843,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1707,7 +1857,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                  let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
                  ui.add(egui::Image::new(&uri).max_height(64.0).max_width(ui.available_width().min(380.0)).fit_to_original_size(1.0));
              } else {
@@ -4966,7 +5079,7 @@ index dc7250f..e56422f 100644
              }
              ui.add_space(4.0);
              if id != super::LIKED_MUSIC {
-@@ -1805,7 +1941,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1805,7 +1955,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                          let data_dir = app.backend.data_dir().to_owned();
                          let target_id = id.to_owned();
                          std::thread::spawn(move || {
@@ -4975,7 +5088,7 @@ index dc7250f..e56422f 100644
                                  .set_title("Select PNG Title Logo")
                                  .add_filter("PNG Image", &["png"])
                                  .pick_file()
-@@ -1901,7 +2037,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
+@@ -1901,7 +2051,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
  /// has it.
  fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let Some(c) = app.apple_collections.get(url).cloned() else {
@@ -4984,7 +5097,7 @@ index dc7250f..e56422f 100644
          return;
      };
      let is_album = c.kind == crate::model::AppleKind::Album;
-@@ -1913,19 +2049,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
+@@ -1913,19 +2063,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let sprite: Option<widgets::MotionSprite> = None;
      let target = Target::Apple { kind: c.kind, id: String::new(), url: url.to_owned(), title: c.title.clone(), artist: c.author.clone() };
      ui.add_space(18.0);
@@ -5010,7 +5123,7 @@ index dc7250f..e56422f 100644
              if !c.author.is_empty() {
                  ui.add_space(6.0);
                  ui.label(RichText::new(&c.author).font(theme::regular(17.0)).color(theme::text_dim()));
-@@ -2227,9 +2364,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2227,9 +2378,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      // Apple puts the newest release and the top songs side by side under the hero.
      let full = ui.available_width();
      let two = !a.albums.is_empty() && top.len() > 1;
@@ -5025,7 +5138,7 @@ index dc7250f..e56422f 100644
          if two {
              ui.vertical(|ui| {
                  ui.set_max_width(col);
-@@ -2261,7 +2401,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2261,7 +2415,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                  }
              });
          }
@@ -5039,7 +5152,7 @@ index dc7250f..e56422f 100644
      card_row_plain(ui, "a-albums", "Albums & singles", &a.albums, acts);
      card_row_plain(ui, "a-pl", "Featured on", &a.playlists, acts);
      card_row_plain(ui, "a-sim", "Fans might also like", &a.similar, acts);
-@@ -2270,7 +2415,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2270,7 +2429,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
          let full = ui.available_width().min(820.0);
          // A lettered artist's signature can't be the hero, so it signs the About
          // section beside the prose the way a page signs itself off.
@@ -5048,7 +5161,7 @@ index dc7250f..e56422f 100644
          if let Some(tex) = beside {
              ui.horizontal_top(|ui| {
                  let sig_w = (full * 0.28).clamp(120.0, 210.0);
-@@ -2341,7 +2486,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+@@ -2341,7 +2500,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
              list(ui, &rows, &app.liked, h, 0, h, true, false, plain, ListCtx { sel: &mut app.selection, page: &app.page, collection: None, indices: None }, &mut app.actions);
          }
          LibTab::Uploads => {
@@ -5057,7 +5170,7 @@ index dc7250f..e56422f 100644
                  if pill(ui, "Upload music", Some(icon::UPLOAD), true).clicked() {
                      app.pick_uploads(ui.ctx());
                  }
-@@ -2479,16 +2624,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
+@@ -2479,16 +2638,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
          ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
          return;
      }
@@ -5086,7 +5199,7 @@ index dc7250f..e56422f 100644
      }
  }
  
-@@ -2751,18 +2904,19 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -2751,18 +2918,19 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
                  .color(theme::text_dim()),
          );
          ui.add_space(10.0);
@@ -5109,7 +5222,7 @@ index dc7250f..e56422f 100644
          if pill(ui, "Play", Some(icon::PLAY), true).clicked() {
              app.actions.push(Action::Play(songs.clone(), 0));
          }
-@@ -2773,7 +2927,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -2773,7 +2941,7 @@ fn downloads(app: &mut App, ui: &mut Ui, now: f64) {
              crate::downloads::sync_local_files();
              app.toast("Synced local music folder");
          }
@@ -5118,7 +5231,35 @@ index dc7250f..e56422f 100644
              crate::downloads::open_folder();
          }
      });
-@@ -2801,7 +2955,8 @@ fn local(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -2782,3 +2950,27 @@
++    // Search in the list: the same box a playlist's search button opens, always at hand here.
++    // The list below is then drawn from what the box lets through.
++    let songs: Vec<Track> = {
++        let all: Vec<Track> = songs.to_vec();
++        if all.is_empty() {
++            all
++        } else {
++            if app.coll_search.as_ref().is_none_or(|(k, _)| k != "downloads") {
++                app.coll_search = Some(("downloads".to_owned(), String::new()));
++            }
++            list_search(ui, &mut app.coll_search, "downloads", false);
++            let query = app.coll_search.as_ref().filter(|(k, _)| k == "downloads").map_or("", |(_, q)| q.as_str());
++            match collection_filter(&all, query) {
++                Some(hits) => {
++                    if hits.is_empty() {
++                        ui.add_space(8.0);
++                        ui.label(RichText::new("No downloaded songs match").font(theme::semibold(16.0)).color(theme::text()));
++                    }
++                    hits.iter().map(|&i| all[i].clone()).collect()
++                }
++                None => all,
++            }
++        }
++    };
+     list(ui, &rows, &app.liked, &songs, 0, &songs, true, false, |_, _| None, ListCtx { sel: &mut app.selection, page: &app.page, collection: None, indices: None }, &mut app.actions);
+ }
+ 
+@@ -2801,7 +2993,8 @@ fn local(app: &mut App, ui: &mut Ui, now: f64) {
      };
      ui.label(RichText::new(line).font(theme::regular(13.0)).color(theme::text_dim()));
      ui.add_space(12.0);
@@ -5128,7 +5269,7 @@ index dc7250f..e56422f 100644
          if !songs.is_empty() {
              if pill(ui, "Play", Some(icon::PLAY), true).clicked() {
                  app.actions.push(Action::Play(songs.to_vec(), 0));
-@@ -2880,16 +3035,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2880,16 +3073,17 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -5151,7 +5292,106 @@ index dc7250f..e56422f 100644
              ui.add_space(4.0);
              ui.label(RichText::new("Saved in app").font(theme::regular(21.0)).color(theme::text()));
              let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
-@@ -3053,7 +3209,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
+@@ -2951,6 +3145,98 @@
+     }
+ }
+ 
++/// Fast scroll for long pages: a slim grey thumb on the panel's right edge. At rest it is thin
++/// and dim; while the page moves or a finger is on it, it fills out and brightens. Drag it to run
++/// through the page at once. Returns the scroll offset to jump to while it is held.
++/// The thumb keeps one length, and the page's height is eased, so rows that load as the page
++/// moves don't make it jump or change size; it always reaches both ends of its strip.
++/// `area_h` is the scroll area's own height (the page under the bars included); `view` is the
++/// part of it the listener sees, between the status bar and the bottom stack (`gap` tall).
++fn fast_scroll(ui: &mut Ui, id: egui::Id, off: f32, content_h: f32, area_h: f32, view: Rect, gap: f32) -> Option<f32> {
++    let top = view.top() + 8.0;
++    let bottom = view.bottom() - gap;
++    if content_h - area_h < 240.0 || bottom - top < 120.0 {
++        return None;
++    }
++    let ctx = ui.ctx().clone();
++    let sid = id.with("fast-scroll");
++    let dt = ctx.input(|i| i.stable_dt).min(0.1);
++    // The page's height as the thumb sees it: eased, since lists measure their rows as they show
++    // and Home adds shelves as the end nears (the thumb then eases up instead of jumping).
++    let ch_id = sid.with("ch");
++    let ch = ctx.data(|d| d.get_temp::<f32>(ch_id)).map_or(content_h, |c| c + (content_h - c) * (1.0 - (-dt * 4.0).exp()));
++    ctx.data_mut(|d| d.insert_temp(ch_id, ch));
++    if (ch - content_h).abs() > 1.0 {
++        ctx.request_repaint();
++    }
++    let room = (ch - area_h).max(1.0);
++    let track = Rect::from_min_max(pos2(view.right() - 18.0, top), pos2(view.right() - 2.0, bottom));
++    let th = 84.0_f32.min(track.height() * 0.5);
++    let travel = (track.height() - th).max(1.0);
++    // Where the page stands along the strip (0 at the top, 1 at the bottom), eased a little.
++    let target = if off <= 1.0 {
++        0.0
++    } else if off >= content_h - area_h - 1.0 {
++        1.0
++    } else {
++        (off / room).clamp(0.0, 1.0)
++    };
++    let disp_id = sid.with("disp");
++    let disp0 = ctx.data(|d| d.get_temp::<f32>(disp_id)).unwrap_or(target);
++    let thumb_top = track.top() + travel * disp0;
++    // A finger takes the thumb only where it is (a wide band around it), so a swipe along the
++    // page's edge still scrolls the page; the pointer gets the whole strip.
++    let hit = if cfg!(target_os = "android") {
++        Rect::from_min_max(pos2(view.right() - 40.0, thumb_top - 14.0), pos2(view.right(), thumb_top + th + 14.0))
++    } else {
++        track
++    };
++    let resp = ui.interact(hit, sid, Sense::click_and_drag());
++    let now = ctx.input(|i| i.time);
++    let seen_id = sid.with("seen");
++    let (prev, last): (f32, f64) = ctx.data(|d| d.get_temp(seen_id)).unwrap_or((off, 0.0));
++    let last = if (off - prev).abs() > 0.5 { now } else { last };
++    ctx.data_mut(|d| d.insert_temp(seen_id, (off, last)));
++    let down = resp.is_pointer_button_down_on();
++    let near = resp.hovered() || down;
++    let recent = now - last < 1.2;
++    if recent {
++        ctx.request_repaint_after(std::time::Duration::from_millis(100));
++    }
++    let lit = theme::ease_in_out(theme::anim_bool(&ctx, sid.with("lit"), near || recent, 0.3));
++    let grab_id = sid.with("grab");
++    let down_id = sid.with("down");
++    let latest = ctx.input(|i| i.pointer.latest_pos());
++    let was_down = ctx.data(|d| d.get_temp::<bool>(down_id)).unwrap_or(false);
++    if down && !was_down {
++        // Taking the thumb keeps it where it was grabbed; the strip around it centers it.
++        let grab = latest.map_or(th / 2.0, |p| if p.y >= thumb_top && p.y <= thumb_top + th { p.y - thumb_top } else { th / 2.0 });
++        ctx.data_mut(|d| d.insert_temp(grab_id, grab));
++    }
++    ctx.data_mut(|d| d.insert_temp(down_id, down));
++    let mut set = None;
++    let mut held = None;
++    if down && let Some(p) = latest {
++        let grab = ctx.data(|d| d.get_temp::<f32>(grab_id)).unwrap_or(th / 2.0);
++        let frac = ((p.y - grab - track.top()) / travel).clamp(0.0, 1.0);
++        held = Some(frac);
++        // The two ends go all the way: the scroll area clamps a far offset to its own end.
++        set = Some(if frac >= 0.995 { 1.0e6 } else if frac <= 0.005 { 0.0 } else { frac * room });
++    }
++    let disp = held.unwrap_or_else(|| disp0 + (target - disp0) * (1.0 - (-dt * 16.0).exp()));
++    ctx.data_mut(|d| d.insert_temp(disp_id, disp));
++    if held.is_none() && (disp - target).abs() > 0.001 {
++        ctx.request_repaint();
++    }
++    let top_now = track.top() + travel * disp;
++    // At rest it thins (from its left side) and dims; touched or moving it fills out and brightens.
++    let w = 4.5 + 2.5 * lit;
++    let x1 = track.right() - 1.0;
++    let thumb = Rect::from_min_max(pos2(x1 - w, top_now), pos2(x1, top_now + th));
++    ui.painter().rect_filled(thumb, w / 2.0, theme::with_alpha(theme::text(), 0.32 + 0.31 * lit));
++    set
++}
++
+ // ------------------------------------------------------------------ settings
+ 
+ /// What the box above Settings is looking for: the words typed in it, the group being
+@@ -3053,7 +3339,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
      ("Window", "Tray, swipes and frame rate"),
      ("Diagnostics", "Logs to help find a bug"),
      ("Storage", "Cache and space used"),
@@ -5159,7 +5399,7 @@ index dc7250f..e56422f 100644
      ("About Seven", "Credits and thanks"),
  ];
  
-@@ -3179,7 +3334,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
+@@ -3179,7 +3464,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
      settings_artists(app, ui); // Signature
      settings_window(app, ui); // Window, Diagnostics
      settings_storage(app, ui);
@@ -5167,7 +5407,7 @@ index dc7250f..e56422f 100644
      settings_credits(app, ui);
  }
  
-@@ -3208,7 +3362,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
+@@ -3208,7 +3492,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
          "Signature" => settings_artists(app, ui),
          "Window" | "Diagnostics" => settings_window(app, ui),
          "Storage" => settings_storage(app, ui),
@@ -5175,7 +5415,55 @@ index dc7250f..e56422f 100644
          "About Seven" => settings_credits(app, ui),
          _ => {}
      }
-@@ -3339,11 +3492,16 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3328,22 +3611,56 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+             let (head, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
+             let disc = Rect::from_min_size(head.min, vec2(64.0, 64.0));
+             super::fx::avatar(app, ui, disc);
+-            let mut right = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(egui::Layout::right_to_left(egui::Align::Center)));
+-            recap = widgets::pill(&mut right, "Weekly recap", None, true).clicked();
+-            ui.painter().text(pos2(disc.right() + 16.0, head.center().y - 11.0), Align2::LEFT_CENTER, &shown_name, theme::bold(26.0), theme::text());
+-            let sub = match &app.account_name {
+-                Some(n) if app.logged_in => format!("Signed in as {n}"),
+-                _ => "Not signed in".to_owned(),
+-            };
+-            ui.painter().text(pos2(disc.right() + 17.0, head.center().y + 16.0), Align2::LEFT_CENTER, sub, theme::regular(13.5), theme::text_dim());
++            // The pill takes the head's right end when there is room beside the text. On a phone it
++            // would sit on the name and on the account under it, so it gets its own line below, and
++            // a name or an account too long for what is left is cut with an ellipsis.
++            let beside = w >= 420.0;
++            let text_right = if beside { head.right() - (pill_width(ui, "Weekly recap") + 14.0) } else { head.right() };
++            if beside {
++                let mut right = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(egui::Layout::right_to_left(egui::Align::Center)));
++                recap = widgets::pill(&mut right, "Weekly recap", None, true).clicked();
++            }
++            let fit = |text: &str, font: egui::FontId, max: f32| -> String {
++                let width = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), egui::Color32::PLACEHOLDER).size().x;
++                if width(text) <= max {
++                    return text.to_owned();
++                }
++                let mut cut: Vec<char> = text.chars().collect();
++                while !cut.is_empty() {
++                    cut.pop();
++                    let s = cut.iter().collect::<String>() + "\u{2026}";
++                    if width(&s) <= max {
++                        return s;
++                    }
++                }
++                "\u{2026}".to_owned()
++            };
++            let name_x = disc.right() + 16.0;
++            let name = fit(&shown_name, theme::bold(26.0), text_right - name_x);
++            ui.painter().text(pos2(name_x, head.center().y - 11.0), Align2::LEFT_CENTER, name, theme::bold(26.0), theme::text());
++            let sub = match &app.account_name {
++                Some(n) if app.logged_in => format!("Signed in as {n}"),
++                _ => "Not signed in".to_owned(),
++            };
++            let sub = fit(&sub, theme::regular(13.5), text_right - name_x - 1.0);
++            ui.painter().text(pos2(disc.right() + 17.0, head.center().y + 16.0), Align2::LEFT_CENTER, sub, theme::regular(13.5), theme::text_dim());
++            if !beside {
++                ui.add_space(12.0);
++                recap = widgets::pill(ui, "Weekly recap", None, true).clicked();
++            }
              ui.add_space(14.0);
              // The few numbers.
              let gap = 10.0;
@@ -5195,7 +5483,7 @@ index dc7250f..e56422f 100644
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  if style == 1 || style == 2 {
                      super::shell::specular_rim(ui.painter(), r, 14.0, style, 1.0);
-@@ -3465,19 +3623,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+@@ -3465,19 +3782,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
                      ],
                  ];
                  let gap = ui.spacing().item_spacing.x;
@@ -5252,7 +5540,15 @@ index dc7250f..e56422f 100644
                  }
  
                  credit_heading(ui, "STANDING ON GOOD SHOULDERS");
-@@ -4027,15 +4219,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
+@@ -3622,6 +3973,7 @@
+         app.backend.request(crate::backend::Req::Logout);
+     }
+     // The door to Listen together, under the account: the same page the Settings tile opens.
++    if search_of(ui).only.as_deref() != Some("Account") { return; } // Account's own page only, never in search results
+     ui.add_space(28.0);
+     ui.vertical_centered(|ui| {
+         ui.label(RichText::new(crate::i18n::t("Wanna listen together with someone?")).font(theme::bold(20.0)).color(theme::text()));
+@@ -4027,15 +4379,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
      });
  }
  
@@ -5280,7 +5576,7 @@ index dc7250f..e56422f 100644
          Err(e) => {
              log::warn!("backup failed: {e:#}");
              app.toast(crate::i18n::t("Couldn't save the backup. Try again."));
-@@ -4043,11 +4244,44 @@ fn save_backup(app: &mut App) {
+@@ -4043,11 +4404,44 @@ fn save_backup(app: &mut App) {
      }
  }
  
@@ -5329,7 +5625,7 @@ index dc7250f..e56422f 100644
          Ok(b) => b,
          Err(e) => {
              log::warn!("restore: {e:#}");
-@@ -4056,8 +4290,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
+@@ -4056,8 +4450,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
          }
      };
      let ask = format!("{} {}\n\n{}", crate::i18n::t("Playlists in this backup:"), backup.playlists.len(), crate::i18n::t("Restore it and restart Seven?"));
@@ -5340,7 +5636,7 @@ index dc7250f..e56422f 100644
          return;
      }
      match crate::backup::stage(app.backend.data_dir(), &backup) {
-@@ -4086,7 +4320,7 @@ fn settings_downloads(ui: &mut Ui) {
+@@ -4086,7 +4480,7 @@ fn settings_downloads(ui: &mut Ui) {
                  crate::downloads::pick_folder(ui.ctx());
              }
              ui.add_space(6.0);
@@ -5349,7 +5645,18 @@ index dc7250f..e56422f 100644
                  crate::downloads::open_folder();
              }
          });
-@@ -4576,66 +4810,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4331,6 +4725,10 @@
+         setting_row(ui, "Blurred carousel background", Some("The Home carousel stands on its cover, blurred. Off uses the same soft multi-colour gradient as the player."), |ui| {
+             toggle(ui, &mut app.hero_blur, "Blurred carousel background");
+         });
++        divider(ui);
++        setting_row(ui, "Fast scroll", Some("A slim grey thumb on the right edge of pages that scroll. Drag it to run through a long page at once."), |ui| {
++            toggle(ui, &mut app.fast_scroll, "Fast scroll");
++        });
+         divider(ui);
+         let mut language = None;
+         setting_row(ui, "Language", Some("Choose the language of the app."), |ui| {
+@@ -4576,66 +4974,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -5416,7 +5723,7 @@ index dc7250f..e56422f 100644
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -4904,7 +5078,7 @@ fn network(app: &mut App, ui: &mut Ui) {
+@@ -4904,7 +5242,7 @@ fn network(app: &mut App, ui: &mut Ui) {
              let custom = Setting::Custom(app.proxy_url.trim().to_owned());
              let saved = app.proxy_saved == custom;
              let mut save = false;
@@ -5425,7 +5732,7 @@ index dc7250f..e56422f 100644
                  save = pill(ui, if saved { "Saved" } else { "Save" }, None, !saved).clicked() && !saved;
                  ui.add_space(8.0);
                  ui.label(RichText::new("A password in the address is kept in Windows Credential Manager.").font(theme::regular(12.5)).color(theme::text_dim()));
-@@ -5197,7 +5371,6 @@ fn section_icon(title: &str) -> Option<char> {
+@@ -5197,7 +5535,6 @@ fn section_icon(title: &str) -> Option<char> {
          "Dynamic island" => icon::MUSIC,
          "Player appearance" => icon::DISC_3,
          "Window" => icon::MAXIMIZE_2,
@@ -5433,7 +5740,7 @@ index dc7250f..e56422f 100644
          "Storage" => icon::FOLDER_OPEN,
          "Diagnostics" => icon::HISTORY,
          "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +5399,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +5563,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -5496,7 +5803,7 @@ index dc7250f..e56422f 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +5458,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +5622,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
