@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 76adaa62254d55adff362c08515642c77ea5477e..4ca46dbf84111f9be6a37d39d8c0d36f9d3cdb44 100644
+index 76adaa62254d55adff362c08515642c77ea5477e..ac2792534f169f6d161ac7bc634d3a4b115c23f3 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -5,6 +5,13 @@ edition = "2024"
@@ -106,7 +106,7 @@ index 76adaa62254d55adff362c08515642c77ea5477e..4ca46dbf84111f9be6a37d39d8c0d36f
 +# `media.dex` (the media session's Java) is built into this folder by the workflow.
 +assets = "android-assets"
 +# The version the system compares: bump it with each build, so an APK is always "newer".
-+version_code = 26122202
++version_code = 26122203
 +
 +# Signed with one fixed key (seven-debug.keystore, next to this file) instead of the throwaway
 +# debug key a fresh build machine makes every time. The same key on every build is what lets
@@ -3229,7 +3229,7 @@ index 480a592896b5a7631a2c67b833f2a2cb6d5a7980..667d05096203bc7f4d17824efbf58fca
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f55194001e63ed28962ceb9bf92683a2317..6daaa9fb17b40f2da8af0c6c5c635a8021e26a65 100644
+index 82ee8f55194001e63ed28962ceb9bf92683a2317..3677ae0eeb05951885303e3cd37131f376d3492e 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -3279,7 +3279,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..6daaa9fb17b40f2da8af0c6c5c635a80
              idle_open: get("idle_open").and_then(|v| v.parse().ok()).filter(|v| IDLE_OPEN_CHOICES.iter().any(|(s, _)| s == v)).unwrap_or(60),
              np_gradient: get("np_gradient").is_none_or(|v| v == "1"),
              hero_blur: get("hero_blur").is_some_and(|v| v == "1"),
-+            fast_scroll: get("fast_scroll").is_none_or(|v| v == "1"),
++            fast_scroll: get("fast_scroll").is_some_and(|v| v == "1"),
              fresh: get("anim_bg").is_none(),
              net: None,
              swipe_nav: get("swipe_nav").is_some_and(|v| v == "1"),
