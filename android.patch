@@ -1424,7 +1424,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..85aa9a98dd2f7fd3666c69313e21ae555dfc2ac9
 --- /dev/null
 +++ b/src/android/media.rs
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,378 @@
 +//! Android media session: makes Seven a music app to the system, so playing in the
 +//! background shows the media card (notification shade, lock screen, the phone's dynamic
 +//! bar) with the title, artist, cover and the play / pause / previous / next buttons.
@@ -1637,6 +1637,21 @@ index 0000000000000000000000000000000000000000..85aa9a98dd2f7fd3666c69313e21ae55
 +/// False where it cannot.
 +pub fn ask_storage() -> bool {
 +    bridge(|env, b| env.call_method(b, "askStorage", "()Z", &[])?.z()).unwrap_or(false)
++}
++
++/// Whether Seven may delete files other apps made. Android 11+ needs "All files access" for
++/// that, even in folders such as Download where Seven can already create files of its own.
++pub fn can_delete_files() -> bool {
++    with_env(|env| {
++        if env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()? < 30 {
++            return Ok(None);
++        }
++        env.call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])?.z().map(Some)
++    })
++    .ok()
++    .flatten()
++    // Older Android (or no answer): the plain write test.
++    .unwrap_or_else(crate::downloads::writable)
 +}
 +
 +/// The picker's answer, once it has one: empty when nothing was chosen.
@@ -2013,7 +2028,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
      #[cfg(windows)]
      {
          use std::os::windows::process::CommandExt;
-@@ -170,6 +212,29 @@ pub fn show_file(path: &Path) {
+@@ -170,6 +212,43 @@ pub fn show_file(path: &Path) {
      }
  }
  
@@ -2040,10 +2055,24 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
 +    true
 +}
 +
++/// Delete the files that came with a deleted album or playlist. Songs downloaded on their own,
++/// found on the device, or still in another list stay. Returns (deleted, failed).
++pub fn remove_list_files(gone: &[Track], keep: &std::collections::HashSet<String>) -> (usize, usize) {
++    let ids: Vec<String> = {
++        let st = STATE.read().unwrap();
++        gone.iter()
++            .filter(|t| !keep.contains(&t.id) && st.index.get(&t.id).is_some_and(|e| e.collection && !e.device))
++            .map(|t| t.id.clone())
++            .collect()
++    };
++    let removed = ids.iter().filter(|id| remove(id)).count();
++    (removed, ids.len() - removed)
++}
++
  /// The song's file, if it's downloaded and still there.
  pub fn path(video_id: &str) -> Option<PathBuf> {
      STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).filter(|p| p.is_file())
-@@ -177,21 +242,212 @@ pub fn path(video_id: &str) -> Option<PathBuf> {
+@@ -177,21 +256,240 @@ pub fn path(video_id: &str) -> Option<PathBuf> {
  
  /// The downloaded songs still on disk, newest first.
  pub fn list() -> Vec<Track> {
@@ -2181,6 +2210,10 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
 +
 +/// A song of a job arrived. `None` when no job asked for it (a song downloaded on its own).
 +pub fn job_done(id: &str) -> Option<Option<JobSummary>> {
++    if was_cancelled(id) {
++        remove(id);
++        return Some(None);
++    }
 +    let mut js = jobs();
 +    let mut mine = false;
 +    for j in js.iter_mut() {
@@ -2221,6 +2254,9 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
 +
 +/// A song of a job failed. `None` when no job asked for it.
 +pub fn job_failed(track_id: &str, error: &str) -> Option<Option<JobSummary>> {
++    if was_cancelled(track_id) {
++        return Some(None);
++    }
 +    let mut js = jobs();
 +    let mut mine = false;
 +    for j in js.iter_mut() {
@@ -2255,10 +2291,31 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
 +    jobs().retain(|j| j.list != list || j.running());
 +}
 +
++/// Songs still on their way for a list that was deleted: removed as soon as they arrive.
++static CANCELLED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
++
++/// Stop the download of a deleted list, running or not.
++pub fn job_cancel(list: &str, keep: &std::collections::HashSet<String>) {
++    let mut js = jobs();
++    let mut cancelled = CANCELLED.lock().unwrap();
++    for j in js.iter().filter(|j| j.list == list) {
++        cancelled.extend(j.inflight.iter().filter(|t| !keep.contains(&t.id)).map(|t| t.id.clone()));
++    }
++    js.retain(|j| j.list != list);
++}
++
++/// True once for a song of a cancelled download.
++fn was_cancelled(id: &str) -> bool {
++    let mut cancelled = CANCELLED.lock().unwrap();
++    let before = cancelled.len();
++    cancelled.retain(|c| c != id);
++    cancelled.len() != before
++}
++
  /// Bytes the downloaded songs take on this device: what Settings › Storage adds up.
  pub fn disk_size() -> u64 {
      let st = STATE.read().unwrap();
-@@ -224,6 +480,16 @@ pub fn sync_local_files() {
+@@ -224,6 +522,16 @@ pub fn sync_local_files() {
      };
      let mut updated = false;
      let mut st = STATE.write().unwrap();
@@ -2275,7 +2332,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
      for entry in entries.flatten() {
          let path = entry.path();
          if !path.is_file() {
-@@ -243,7 +509,7 @@ pub fn sync_local_files() {
+@@ -243,7 +551,7 @@ pub fn sync_local_files() {
              continue;
          }
  
@@ -2284,7 +2341,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
          let (artist_name, title_name) = if let Some((artist, title)) = stem.split_once(" - ") {
              (artist.trim(), title.trim())
          } else {
-@@ -276,7 +542,7 @@ pub fn sync_local_files() {
+@@ -276,7 +584,7 @@ pub fn sync_local_files() {
          use std::hash::{Hash, Hasher};
          let mut hasher = std::collections::hash_map::DefaultHasher::new();
          path.to_string_lossy().hash(&mut hasher);
@@ -2293,7 +2350,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
  
          let track = Track {
              id: id.clone(),
-@@ -291,6 +557,10 @@ pub fn sync_local_files() {
+@@ -291,6 +599,10 @@ pub fn sync_local_files() {
              episode: false,
          };
  
@@ -2304,7 +2361,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
          st.index.insert(id, Entry {
              path,
              duration_ms,
-@@ -298,14 +568,20 @@ pub fn sync_local_files() {
+@@ -298,14 +610,20 @@ pub fn sync_local_files() {
              stands_for: None,
              song: Some(track),
              device: false,
@@ -2326,7 +2383,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
  }
  
  /// Write a downloaded song into the folder and remember it. Returns the file.
-@@ -316,7 +592,10 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
+@@ -316,7 +634,10 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
      let (ext, _) = sniff(audio);
      // A file already there for this song is replaced; another song's isn't.
      let mine = STATE.read().unwrap().index.get(&t.id).map(|e| e.path.clone());
@@ -2338,7 +2395,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
      let mut path = folder.join(format!("{stem}.{ext}"));
      let mut n = 2;
      while path.exists() && Some(&path) != mine.as_ref() {
-@@ -341,7 +620,8 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
+@@ -341,7 +662,8 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
      let mut st = STATE.write().unwrap();
      // Every entry keeps its song, so the Downloads page can list it later.
      let song = Some(t.clone());
@@ -2348,7 +2405,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
      if let Ok(json) = serde_json::to_vec(&st.index) {
          let _ = std::fs::write(&st.file, json);
      }
-@@ -366,6 +646,22 @@ fn sniff(audio: &[u8]) -> (&'static str, Format) {
+@@ -366,6 +688,22 @@ fn sniff(audio: &[u8]) -> (&'static str, Format) {
  }
  
  /// "Artists - Title", safe as a Windows file name.
@@ -2371,7 +2428,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
  fn file_stem(t: &Track) -> String {
      let artists = t.artist_line();
      let name = if artists.is_empty() { t.title.clone() } else { format!("{artists} - {}", t.title) };
-@@ -474,6 +770,9 @@ pub fn scanned() -> bool {
+@@ -474,6 +812,9 @@ pub fn scanned() -> bool {
  /// scan (or the saved index, the first time) built.
  pub fn local_songs() -> Arc<Vec<Track>> {
      if !LOCAL_LOADED.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -2381,7 +2438,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
          rebuild_local();
      }
      LOCAL.read().unwrap().clone()
-@@ -486,6 +785,7 @@ fn rebuild_local() {
+@@ -486,6 +827,7 @@ fn rebuild_local() {
      };
      songs.sort_by_key(|t| (t.artist_line().to_lowercase(), t.title.to_lowercase()));
      *LOCAL.write().unwrap() = Arc::new(songs);
@@ -2389,7 +2446,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
  }
  
  /// Look through the device's music folders (Music, Downloads and the downloads folder)
-@@ -497,8 +797,29 @@ pub fn scan_device(ctx: &egui::Context) {
+@@ -497,8 +839,29 @@ pub fn scan_device(ctx: &egui::Context) {
      }
      let ctx = ctx.clone();
      std::thread::spawn(move || {
@@ -2419,7 +2476,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
          rebuild_local();
          LOCAL_LOADED.store(true, Relaxed);
          SCANNED.store(true, Relaxed);
-@@ -519,12 +840,14 @@ struct Tags {
+@@ -519,12 +882,14 @@ struct Tags {
      artist: Option<String>,
      album: Option<String>,
      duration_ms: u64,
@@ -2435,7 +2492,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
      use symphonia::core::probe::Hint;
  
      let mut out = Tags::default();
-@@ -535,6 +858,7 @@ fn read_tags(path: &Path) -> Tags {
+@@ -535,6 +900,7 @@ fn read_tags(path: &Path) -> Tags {
              out.artist = tag.artist().map(str::to_owned);
              out.album = tag.album().map(str::to_owned);
              out.duration_ms = tag.duration().as_millis() as u64;
@@ -2443,7 +2500,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
          }
          return out;
      }
-@@ -559,14 +883,25 @@ fn read_tags(path: &Path) -> Tags {
+@@ -559,14 +925,25 @@ fn read_tags(path: &Path) -> Tags {
              }
          }
      };
@@ -2469,7 +2526,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
      if let Some(track) = probed.format.default_track() {
          let p = &track.codec_params;
          if let (Some(frames), Some(rate)) = (p.n_frames, p.sample_rate)
-@@ -578,6 +913,81 @@ fn read_tags(path: &Path) -> Tags {
+@@ -578,6 +955,81 @@ fn read_tags(path: &Path) -> Tags {
      out
  }
  
@@ -2551,7 +2608,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
  fn scan_device_now() -> usize {
      use std::hash::{Hash, Hasher};
  
-@@ -586,10 +996,18 @@ fn scan_device_now() -> usize {
+@@ -586,10 +1038,18 @@ fn scan_device_now() -> usize {
          roots.extend(u.audio_dir().map(Path::to_path_buf));
          roots.extend(u.download_dir().map(Path::to_path_buf));
      }
@@ -2570,7 +2627,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
      let known: std::collections::HashSet<PathBuf> = STATE.read().unwrap().index.values().map(|e| e.path.clone()).collect();
      let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
      let mut fresh: Vec<(String, Entry)> = Vec::new();
-@@ -617,27 +1035,37 @@ fn scan_device_now() -> usize {
+@@ -617,27 +1077,37 @@ fn scan_device_now() -> usize {
                  continue;
              }
              let tags = read_tags(&path);
@@ -2612,7 +2669,7 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
          }
      }
  
-@@ -647,7 +1075,8 @@ fn scan_device_now() -> usize {
+@@ -647,7 +1117,8 @@ fn scan_device_now() -> usize {
          for (id, e) in fresh {
              st.index.entry(id).or_insert(e);
          }
@@ -2864,10 +2921,33 @@ index 2af95ce652f5c32505891715c782eb674e394841..7623b570240da512c3359572b37a2381
  pub fn rename(id: &str, name: &str) {
      let name = name.trim();
      if name.is_empty() {
-@@ -98,6 +221,25 @@ pub fn delete(id: &str) {
+@@ -98,6 +221,48 @@ pub fn delete(id: &str) {
      }
  }
  
++/// The lists deleted since the last call. Asked every frame, so it covers every button that
++/// deletes a list, and only after the list is really gone (a cancelled confirm does nothing).
++pub fn take_deleted() -> Vec<LocalPlaylist> {
++    type Seen = Option<(Option<std::path::PathBuf>, std::sync::Arc<Vec<LocalPlaylist>>)>;
++    static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(None);
++    let (path, now) = {
++        let s = store();
++        (s.path.clone(), s.lists.clone())
++    };
++    match SEEN.lock().unwrap().replace((path.clone(), now.clone())) {
++        // Another file of lists was loaded: nothing was deleted by the listener.
++        Some((old_path, before)) if old_path == path && !std::sync::Arc::ptr_eq(&before, &now) => {
++            before.iter().filter(|p| !now.iter().any(|n| n.id == p.id)).cloned().collect()
++        }
++        _ => Vec::new(),
++    }
++}
++
++/// The ids of every song still in some list.
++pub fn kept_songs() -> std::collections::HashSet<String> {
++    store().lists.iter().flat_map(|p| p.tracks.iter().map(|t| t.id.clone())).collect()
++}
++
 +/// Adds songs to the end of a list, leaving out the ones it already has. How many went in.
 +pub fn add_tracks(id: &str, tracks: Vec<Track>) -> usize {
 +    let mut s = store();
@@ -3199,13 +3279,40 @@ index 06f154940d56f57f8f678032ead941b3592d4e6d..785d4a21679eae8545eb0ecae6d54103
                  *slot.lock().unwrap() = Some(files);
                  ctx.request_repaint();
 diff --git a/src/ui/actions.rs b/src/ui/actions.rs
-index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe594ea0c458 100644
+index c18526c3e100385bc7c5c13fb50f03501c7d7a16..7c6c649ab675b099ee5a542d827ca32f0355f6e8 100644
 --- a/src/ui/actions.rs
 +++ b/src/ui/actions.rs
-@@ -10,6 +10,23 @@ use super::queue::QueueFill;
+@@ -10,6 +10,50 @@ use super::queue::QueueFill;
  use super::{Action, App, Dialog, LibTab, NpTab, Page, jam, keys, nowplaying, shell, transfer};
  
  impl App {
++    /// A deleted album or playlist takes its downloaded files with it.
++    pub(super) fn purge_deleted_lists(&mut self) {
++        let gone = crate::localpl::take_deleted();
++        if gone.is_empty() {
++            return;
++        }
++        let keep = crate::localpl::kept_songs();
++        let (mut removed, mut failed) = (0, 0);
++        for list in &gone {
++            crate::downloads::job_cancel(&list.id, &keep);
++            let (r, f) = crate::downloads::remove_list_files(&list.tracks, &keep);
++            removed += r;
++            failed += f;
++        }
++        if failed > 0 {
++            #[cfg(target_os = "android")]
++            if !crate::media::can_delete_files() {
++                crate::media::ask_storage();
++                self.toast("Allow file access to delete songs from this device.");
++                return;
++            }
++            self.toast("Couldn't delete those files. Try again.");
++        } else if removed > 0 {
++            self.toast(format!("Deleted {removed} songs from this device"));
++        }
++    }
++
 +    /// Ask for the next songs of the release downloads on their way, a few at a time.
 +    pub(super) fn pump_downloads(&mut self) {
 +        for track in crate::downloads::job_take() {
@@ -3226,7 +3333,7 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe59
      /// What a list play means for the page it was pressed on: which collection the queue
      /// came from, and — for a playlist still arriving — the loader its rest comes from.
      fn play_context(&mut self, tracks: &[Track]) -> Option<QueueFill> {
-@@ -54,6 +71,13 @@ impl App {
+@@ -54,6 +98,13 @@ impl App {
              Action::TogglePlay => self.toggle(),
              Action::TransferPick(t) => transfer::use_pick(self, t),
              Action::BitPerfect(on) => self.set_bit_perfect(on),
@@ -3240,7 +3347,7 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe59
              // A playlist kept in Seven plays from its own songs: there is nothing to fetch.
              Action::PlayCollection(Target::Playlist(id), shuffle) if crate::localpl::is_local(&id) => {
                  if let Some(pl) = crate::localpl::get(&id) {
-@@ -81,6 +105,8 @@ impl App {
+@@ -81,6 +132,8 @@ impl App {
              }
              Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
              // A playlist kept in Seven has no page on YouTube Music: it opens its own.
@@ -3249,7 +3356,7 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe59
              Action::Open(Target::Playlist(id)) if crate::localpl::is_local(&id) => self.go(Page::LocalPlaylist(id)),
              Action::Open(Target::Playlist(id)) => self.go(Page::Playlist(id)),
              Action::Open(Target::Artist(id)) => self.go(Page::Artist(id)),
-@@ -273,12 +299,83 @@ impl App {
+@@ -273,12 +326,99 @@ impl App {
                  self.dialog = Some(Dialog::AppleAlbumAbout { id, title, artist, description: None });
              }
              Action::Download(track) => {
@@ -3280,7 +3387,7 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe59
 +                    // A song outside the app's own folder can only be deleted once the listener
 +                    // has allowed file access: open the page for it.
 +                    #[cfg(target_os = "android")]
-+                    if !crate::downloads::writable() {
++                    if !crate::media::can_delete_files() {
 +                        crate::media::ask_storage();
 +                        self.toast("Allow file access to delete songs from this device.");
 +                        return;
@@ -3297,6 +3404,22 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe59
 +                if !crate::filedialog::begin(crate::filedialog::Job::SaveSong, &name, &path) {
 +                    self.toast("Couldn't save a copy. Try again.");
 +                }
++            }
++            Action::DeleteDownloads(tracks) => {
++                let total = tracks.len();
++                let removed = tracks.iter().filter(|t| crate::downloads::remove(&t.id)).count();
++                self.selection.clear();
++                #[cfg(target_os = "android")]
++                if removed < total && !crate::media::can_delete_files() {
++                    crate::media::ask_storage();
++                    self.toast("Allow file access to delete songs from this device.");
++                    return;
++                }
++                self.toast(match (removed, total) {
++                    (0, _) => "Couldn't delete those files. Try again.".to_owned(),
++                    (n, t) if n == t => format!("Deleted {n} songs from this device"),
++                    (n, t) => format!("Deleted {n} of {t} songs from this device"),
++                });
 +            }
 +            Action::DownloadRetry(list) => {
 +                crate::downloads::job_retry(&list);
@@ -3333,7 +3456,7 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe59
                  let count = tracks.len();
                  self.toast(format!("Queued {count} songs to download..."));
                  for track in tracks {
-@@ -286,10 +383,9 @@ impl App {
+@@ -286,10 +426,9 @@ impl App {
                      self.backend.request(Req::Download { track, for_video });
                  }
              }
@@ -3347,7 +3470,7 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..a29582073c5b366424fe3d3574e0fe59
              Action::RemoveFromPlaylist { playlist, items } => {
                  if items.is_empty() {
                      self.toast("The service didn't say where these songs are in the playlist. Reload it and try again.");
-@@ -308,10 +404,7 @@ impl App {
+@@ -308,10 +447,7 @@ impl App {
                  self.selection.clear();
                  self.backend.request(Req::RemoveFromPlaylist { playlist_id: playlist, items });
              }
@@ -4022,7 +4145,7 @@ index 480a592896b5a7631a2c67b833f2a2cb6d5a7980..667d05096203bc7f4d17824efbf58fca
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164de87de2cd 100644
+index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4da74af3c 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -4045,7 +4168,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
      /// The music found on this device.
      Local,
      Album(String),
-@@ -231,6 +234,15 @@ pub enum Action {
+@@ -231,6 +234,17 @@ pub enum Action {
      RemoveFromPlaylist { playlist: String, items: Vec<(String, String)> },
      Download(Track),
      DownloadBatch(Vec<Track>),
@@ -4054,6 +4177,8 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
 +    DownloadCollection { source: String, title: String, album: bool, thumbs: Vec<crate::model::Thumb>, tracks: Vec<Track> },
 +    /// Delete a downloaded song's file from this device.
 +    DeleteDownload(Track),
++    /// Delete several songs' files from this device at once (the selection's own action).
++    DeleteDownloads(Vec<Track>),
 +    /// Try the songs of this list's download that failed once more.
 +    DownloadRetry(String),
 +    /// Save a copy of a downloaded song to a place the listener picks.
@@ -4061,7 +4186,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
      NewPlaylist(Vec<Track>),
      EditPlaylist,
      /// The open playlist's collaboration settings.
-@@ -1052,6 +1064,8 @@ pub struct App {
+@@ -1052,6 +1066,8 @@ pub struct App {
      np_gradient: bool,
      /// The Home carousel keeps its blurred-artwork ground; off, it wears the player's gradient.
      hero_blur: bool,
@@ -4070,7 +4195,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
      /// First launch ever (nothing saved yet): the defaults only a new install gets are set once.
      fresh: bool,
      /// Watches the connection (started on the first frame) and holds the offline notice's state.
-@@ -1504,11 +1518,8 @@ impl App {
+@@ -1504,11 +1520,8 @@ impl App {
              help_open: false,
              // First launch of a newer version than last time: show what changed.
              // YTM_WHATS_NEW=1 shows the card for this version regardless.
@@ -4084,7 +4209,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
              restart_for_update: false,
              proxy_saved: crate::proxy::active().clone(),
              proxy_mode: crate::proxy::active().clone(),
-@@ -1604,6 +1615,7 @@ impl App {
+@@ -1604,6 +1617,7 @@ impl App {
              idle_open: get("idle_open").and_then(|v| v.parse().ok()).filter(|v| IDLE_OPEN_CHOICES.iter().any(|(s, _)| s == v)).unwrap_or(60),
              np_gradient: get("np_gradient").is_none_or(|v| v == "1"),
              hero_blur: get("hero_blur").is_some_and(|v| v == "1"),
@@ -4092,7 +4217,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
              fresh: get("anim_bg").is_none(),
              net: None,
              swipe_nav: get("swipe_nav").is_some_and(|v| v == "1"),
-@@ -1697,8 +1709,9 @@ impl App {
+@@ -1697,8 +1711,9 @@ impl App {
              lyrics_extras: None,
              lyrics_share: None,
              extras_asked: None,
@@ -4104,7 +4229,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
              lyric_prefs: lyric_prefs::Prefs::load(&get),
              lyric_view: Default::default(),
              sidebar_lyric_view: Default::default(),
-@@ -1826,6 +1839,33 @@ impl App {
+@@ -1826,6 +1841,33 @@ impl App {
          self.page_loaded();
      }
  
@@ -4138,7 +4263,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
      fn nav_back(&mut self) {
          if self.np_open {
              self.np_open = false;
-@@ -2306,7 +2346,14 @@ impl App {
+@@ -2306,7 +2348,14 @@ impl App {
      /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
      /// edge on, and a little more for its shadow.
      fn bar_height(&self) -> f32 {
@@ -4154,7 +4279,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2435,20 @@ impl App {
+@@ -2388,8 +2437,20 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -4175,7 +4300,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2620,11 @@ impl eframe::App for App {
+@@ -2561,8 +2622,12 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -4184,10 +4309,11 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
          self.shortcuts(&ctx);
          let now = ctx.input(|i| i.time);
 +        pages::picked(self, &ctx);
++        self.purge_deleted_lists();
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2634,7 @@ impl eframe::App for App {
+@@ -2572,7 +2637,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -4196,7 +4322,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2663,9 @@ impl eframe::App for App {
+@@ -2601,6 +2666,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -4206,7 +4332,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2679,9 @@ impl eframe::App for App {
+@@ -2614,7 +2682,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -4217,7 +4343,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2693,7 @@ impl eframe::App for App {
+@@ -2626,7 +2696,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -4226,7 +4352,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2704,7 @@ impl eframe::App for App {
+@@ -2637,7 +2707,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -4235,7 +4361,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2723,13 @@ impl eframe::App for App {
+@@ -2656,6 +2726,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -4249,7 +4375,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2754,15 @@ impl eframe::App for App {
+@@ -2680,13 +2757,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -4269,7 +4395,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2773,7 @@ impl eframe::App for App {
+@@ -2697,6 +2776,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -4277,7 +4403,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2788,14 @@ impl eframe::App for App {
+@@ -2711,7 +2791,14 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -4293,7 +4419,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2848,20 @@ impl eframe::App for App {
+@@ -2764,6 +2851,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -4314,7 +4440,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..25c06b03b325796b6d9d1f7d340e164d
          // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
-@@ -2940,6 +3038,7 @@ impl eframe::App for App {
+@@ -2940,6 +3041,7 @@ impl eframe::App for App {
          storage.set_string("idle_open", self.idle_open.to_string());
          storage.set_string("np_gradient", b(self.np_gradient));
          storage.set_string("hero_blur", b(self.hero_blur));
@@ -5511,7 +5637,7 @@ index 3592a62cefc5733b83d4a9433a6be51b73dfe3d1..fe9fd7b4b86e4d7c8d9103992c10c838
      if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
          done = true;
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed9150cddb11 100644
+index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..44b2a9198e45b48ba2d67a2d533308c6b5b46813 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -5802,17 +5928,19 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      let visible = search_id.and_then(|id| app.coll_search.as_ref().filter(|(fid, _)| fid == id))
          .and_then(|(_, query)| collection_filter(tracks, query));
      let picked: Vec<Track> = app.selection.rows.iter().filter_map(|&i| tracks.get(i).cloned()).collect();
-@@ -788,6 +944,9 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+@@ -788,6 +944,11 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
      });
      let all = all_visible_selected(&app.selection, n, visible.as_deref());
      let all_liked = !picked.is_empty() && picked.iter().all(|t| app.liked.contains(&t.id));
++    // The picks that are files on this device: the bar can delete them (asked once per frame while picking).
++    let on_device: Vec<Track> = picked.iter().filter(|t| crate::downloads::path(&t.id).is_some()).cloned().collect();
 +    if !picked.is_empty() {
 +        ctx.data_mut(|d| d.insert_temp(group_key, widgets::GroupMenu { picked: picked.clone(), all_liked, removal: removal.clone() }));
 +    }
      // Labelled buttons when there's room, icons with tooltips when the window is narrow.
      let wide = area.width() > 820.0;
      let button = |ui: &mut Ui, label: &str, glyph: char, primary: bool| {
-@@ -796,10 +955,17 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+@@ -796,10 +957,17 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
      let mut acts = Vec::new();
      let mut toggle_all = false;
      let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -5831,7 +5959,17 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          .show(ctx, |ui| {
              egui::Frame::new()
                  .fill(theme::menu_fill())
-@@ -851,18 +1017,30 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+@@ -827,6 +995,9 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+                             if button(ui, "Add to queue", icon::LIST_MUSIC, false).clicked() {
+                                 acts.extend(picked.iter().cloned().map(Action::Enqueue));
+                             }
++                            if !on_device.is_empty() && button(ui, "Delete from device", icon::TRASH_2, false).clicked() {
++                                acts.push(Action::DeleteDownloads(on_device.clone()));
++                            }
+                         }
+                         let select_all_label = match (visible.is_some(), all) {
+                             (true, true) => "Deselect visible",
+@@ -851,18 +1022,30 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
  // ------------------------------------------------------------------ home
  
  fn home(app: &mut App, ui: &mut Ui, now: f64) {
@@ -5868,7 +6006,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      // Apple's Home has no banner: its lead shelf is a run of portrait tiles, and every
      // shelf after it takes the shape its own cards ask for.
      let rows = Rows::new(app, now);
-@@ -898,7 +1076,10 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
+@@ -898,7 +1081,10 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                      acts.push(Action::SeeAll(s.clone()));
                  }
                  let nudge = r as i32 - l as i32;
@@ -5880,7 +6018,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  lead = false;
                  let tile = feed_tile(ui, shape);
                  // Apple moves the sleeves of a whole run, not only the one under the
-@@ -1308,7 +1489,7 @@ fn browse_grid(app: &mut App, ui: &mut Ui, id: &str, title: &str, tiles: &[crate
+@@ -1308,7 +1494,7 @@ fn browse_grid(app: &mut App, ui: &mut Ui, id: &str, title: &str, tiles: &[crate
      }
      let width = ui.available_width();
      let cols = feed_columns(width, Shape::Wide).clamp(2, 5);
@@ -5889,7 +6027,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      let h = (w / 4.0).max(76.0);
      let acts = &mut app.actions;
      for (i, chunk) in tiles.chunks(cols).enumerate() {
-@@ -1472,19 +1653,37 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
+@@ -1472,19 +1658,37 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
      if !tops.is_empty() {
          ui.label(RichText::new("Top Results").font(theme::bold(24.0)));
          ui.add_space(12.0);
@@ -5939,7 +6077,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      }
      card_row_plain(ui, "s-artists", "Artists", &r.artists, acts);
      card_row_plain(ui, "s-albums", "Albums", &r.albums, acts);
-@@ -1511,10 +1710,13 @@ fn recent_searches(ui: &mut Ui, app: &mut App) {
+@@ -1511,10 +1715,13 @@ fn recent_searches(ui: &mut Ui, app: &mut App) {
      }
      ui.label(RichText::new("Recently Searched").font(theme::bold(22.0)).color(theme::text()));
      ui.add_space(12.0);
@@ -5955,7 +6093,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          ui.horizontal(|ui| {
              ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
              for (col, r) in chunk.iter().enumerate() {
-@@ -1541,7 +1743,7 @@ fn recent_searches(ui: &mut Ui, app: &mut App) {
+@@ -1541,7 +1748,7 @@ fn recent_searches(ui: &mut Ui, app: &mut App) {
                  egui::Popup::context_menu(&resp).show_rim(|ui| {
                      ui.set_min_width(200.0);
                      if ui.button("Remove from Recently Searched").clicked() {
@@ -5964,7 +6102,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                          ui.close();
                      }
                  });
-@@ -1631,9 +1833,14 @@ fn page_wash(app: &App, ui: &mut Ui, id: &str) {
+@@ -1631,9 +1838,14 @@ fn page_wash(app: &App, ui: &mut Ui, id: &str) {
      // stands in for where the page begins.
      // Long enough to run past the fold: the fade spends itself across the whole top of
      // the window instead of ending on a line halfway down a short page.
@@ -5982,7 +6120,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
  }
  
  fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
-@@ -1644,7 +1851,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1644,7 +1856,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      if app.opened(id).is_none() {
          // The wash of the page just left stays up while this one loads.
          page_wash(app, ui, id);
@@ -5991,7 +6129,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          return;
      }
      let rows = Rows::new(app, now);
-@@ -1680,13 +1887,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1680,13 +1892,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut start_select = false;
      let mut stop_select = false;
      ui.add_space(18.0);
@@ -6008,7 +6146,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          } else {
              // The last page's cover stays up until this one's has arrived, then dissolves into
              // it: a bare placeholder for a frame or two read as a flash between playlists.
-@@ -1695,11 +1902,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1695,11 +1907,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
          if let Some(s) = &sprite {
              widgets::paint_motion(ui, img, theme::card_radius() + 2.0, s);
          }
@@ -6023,7 +6161,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
              // A logo the listener dropped on this release takes the name's place.
              let logo = crate::album_logo::has_logo(app.backend.data_dir(), id);
              if logo {
-@@ -1707,7 +1915,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1707,7 +1920,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                  let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
                  ui.add(egui::Image::new(&uri).max_height(64.0).max_width(ui.available_width().min(380.0)).fit_to_original_size(1.0));
              } else {
@@ -6032,7 +6170,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
              }
              ui.add_space(4.0);
              if id != super::LIKED_MUSIC {
-@@ -1722,6 +1930,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1722,6 +1935,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                      RichText::new(format!("{} songs • {} min", tracks.len(), total / 60)).font(theme::regular(13.5)).color(theme::text_faint()),
                  );
              }
@@ -6042,7 +6180,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
              if let Some(d) = c.description.as_deref().filter(|d| id != super::LIKED_MUSIC && !d.trim().is_empty()) {
                  ui.add_space(6.0);
                  let g = widgets::galley_wrapped(ui, d.trim(), theme::regular(13.5), theme::text_dim(), ui.available_width(), 2);
-@@ -1754,11 +1965,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1754,11 +1970,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                      ui.set_width(226.0);
                      ui.add_space(3.0);
                      if !tracks.is_empty()
@@ -6063,7 +6201,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                          }
                      }
                      if let Some(first) = tracks.first()
-@@ -1805,7 +2021,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1805,7 +2026,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                          let data_dir = app.backend.data_dir().to_owned();
                          let target_id = id.to_owned();
                          std::thread::spawn(move || {
@@ -6072,7 +6210,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                                  .set_title("Select PNG Title Logo")
                                  .add_filter("PNG Image", &["png"])
                                  .pick_file()
-@@ -1843,6 +2059,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -1843,6 +2064,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      // Apple keeps the artist under the song's name in a playlist and gives the release its
      // own column; an album's rows are numbered and name no album at all.
      list(ui, &rows, &app.liked, shown, 0, shown, !is_album, false, number, ListCtx { sel: &mut app.selection, page: &app.page, collection: own.then_some(c), indices: indices.as_deref() }, acts);
@@ -6089,7 +6227,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      if more {
          widgets::skeleton_rows(ui, now, 3);
      }
-@@ -1901,7 +2127,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
+@@ -1901,7 +2132,7 @@ fn list_search(ui: &mut Ui, search: &mut Option<(String, String)>, id: &str, ope
  /// has it.
  fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let Some(c) = app.apple_collections.get(url).cloned() else {
@@ -6098,7 +6236,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          return;
      };
      let is_album = c.kind == crate::model::AppleKind::Album;
-@@ -1913,19 +2139,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
+@@ -1913,19 +2144,20 @@ fn apple_collection(app: &mut App, ui: &mut Ui, url: &str, now: f64) {
      let sprite: Option<widgets::MotionSprite> = None;
      let target = Target::Apple { kind: c.kind, id: String::new(), url: url.to_owned(), title: c.title.clone(), artist: c.author.clone() };
      ui.add_space(18.0);
@@ -6124,7 +6262,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
              if !c.author.is_empty() {
                  ui.add_space(6.0);
                  ui.label(RichText::new(&c.author).font(theme::regular(17.0)).color(theme::text_dim()));
-@@ -2227,9 +2454,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2227,9 +2459,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      // Apple puts the newest release and the top songs side by side under the hero.
      let full = ui.available_width();
      let two = !a.albums.is_empty() && top.len() > 1;
@@ -6139,7 +6277,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          if two {
              ui.vertical(|ui| {
                  ui.set_max_width(col);
-@@ -2261,7 +2491,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2261,7 +2496,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                  }
              });
          }
@@ -6153,7 +6291,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      card_row_plain(ui, "a-albums", "Albums & singles", &a.albums, acts);
      card_row_plain(ui, "a-pl", "Featured on", &a.playlists, acts);
      card_row_plain(ui, "a-sim", "Fans might also like", &a.similar, acts);
-@@ -2270,7 +2505,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2270,7 +2510,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
          let full = ui.available_width().min(820.0);
          // A lettered artist's signature can't be the hero, so it signs the About
          // section beside the prose the way a page signs itself off.
@@ -6162,7 +6300,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          if let Some(tex) = beside {
              ui.horizontal_top(|ui| {
                  let sig_w = (full * 0.28).clamp(120.0, 210.0);
-@@ -2308,8 +2543,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+@@ -2308,8 +2548,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
      if !app.logged_in {
          ui.add_space(10.0);
          // Playlists kept in Seven need no account: they are here either way.
@@ -6173,7 +6311,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
              if !kept.is_empty() {
                  page_title(ui, tab.title());
                  ui.add_space(10.0);
-@@ -2341,7 +2576,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+@@ -2341,7 +2581,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
              list(ui, &rows, &app.liked, h, 0, h, true, false, plain, ListCtx { sel: &mut app.selection, page: &app.page, collection: None, indices: None }, &mut app.actions);
          }
          LibTab::Uploads => {
@@ -6182,7 +6320,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  if pill(ui, "Upload music", Some(icon::UPLOAD), true).clicked() {
                      app.pick_uploads(ui.ctx());
                  }
-@@ -2370,7 +2605,13 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+@@ -2370,7 +2610,13 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
          LibTab::Playlists | LibTab::Albums | LibTab::Artists => {
              let new = lib_head(app, ui, tab.title(), tab);
              if app.library.is_none() {
@@ -6197,7 +6335,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  return;
              }
              let Some(lib) = &app.library else { return };
-@@ -2379,7 +2620,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+@@ -2379,7 +2625,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                  // The ones kept in Seven sit beside the account's, and stay when signing in:
                  // nothing is copied to YouTube Music.
                  LibTab::Playlists => local_playlist_cards().into_iter().chain(lib.playlists.iter().filter(|c| !matches!(&c.target, Target::Playlist(id) if matches!(id.as_str(), "LM" | "VLLM"))).cloned()).collect(),
@@ -6206,7 +6344,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  // Everyone behind a song the listener has hearted, once each, and never
                  // the listener's own channel.
                  _ => {
-@@ -2406,6 +2647,10 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+@@ -2406,6 +2652,10 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                  app.request_liked(false);
              }
              app.lib_sort.sort(&mut cards);
@@ -6217,7 +6355,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
              if new {
                  app.actions.push(Action::NewPlaylist(Vec::new()));
              }
-@@ -2479,16 +2724,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
+@@ -2479,16 +2729,24 @@ fn grid_shape(ui: &mut Ui, cards: &[Card], acts: &mut Vec<Action>, shape: Shape)
          ui.label(RichText::new("Nothing here yet").color(theme::text_dim()));
          return;
      }
@@ -6246,7 +6384,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      }
  }
  
-@@ -2730,120 +2983,327 @@ fn without_type(sub: &str) -> String {
+@@ -2730,120 +2988,327 @@ fn without_type(sub: &str) -> String {
      }
  }
  
@@ -6657,7 +6795,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
  }
  
  /// A playlist kept in Seven itself, with no account: what a Spotify transfer makes when
-@@ -2861,9 +3321,9 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2861,9 +3326,9 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      };
      // The page is drawn exactly like a playlist from the account (`collection`): the same
      // cover wash, header, round buttons and list. Only what the account owns is missing.
@@ -6668,7 +6806,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      let rows = Rows::new(app, now);
      let cover = thumbs.first().map(|t| t.url.clone()).unwrap_or_default();
      let held = app.page_art.as_ref().is_some_and(|(k, _)| k == id);
-@@ -2880,21 +3340,23 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2880,21 +3345,23 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -6697,7 +6835,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
              ui.add_space(18.0);
              ui.horizontal(|ui| {
                  ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
-@@ -2910,10 +3372,7 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2910,10 +3377,7 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                      ui.set_width(226.0);
                      ui.add_space(3.0);
                      if !tracks.is_empty() && widgets::menu_action(ui, Some(icon::DOWNLOAD), "Download all songs") {
@@ -6709,7 +6847,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                      }
                      if let Some(first) = tracks.first()
                          && widgets::menu_action(ui, Some(icon::RADIO), "Start radio")
-@@ -2932,11 +3391,12 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2932,11 +3396,12 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
              });
          });
      });
@@ -6723,7 +6861,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      let query = app.coll_search.as_ref().filter(|(fid, _)| fid == id).map_or("", |(_, q)| q.as_str());
      let indices = collection_filter(&tracks, query);
      let filtered: Vec<Track> = indices.as_ref().map_or_else(Vec::new, |indices| indices.iter().map(|&i| tracks[i].clone()).collect());
-@@ -2951,6 +3411,98 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2951,6 +3416,98 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      }
  }
  
@@ -6822,7 +6960,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
  // ------------------------------------------------------------------ settings
  
  /// What the box above Settings is looking for: the words typed in it, the group being
-@@ -3053,7 +3605,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
+@@ -3053,7 +3610,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
      ("Window", "Tray, swipes and frame rate"),
      ("Diagnostics", "Logs to help find a bug"),
      ("Storage", "Cache and space used"),
@@ -6830,7 +6968,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      ("About Seven", "Credits and thanks"),
  ];
  
-@@ -3120,8 +3671,8 @@ fn settings_head(app: &mut App, ui: &mut Ui) {
+@@ -3120,8 +3676,8 @@ fn settings_head(app: &mut App, ui: &mut Ui) {
              Some(name) => {
                  ui.add_space(18.0);
                  if pill(ui, name, Some(icon::CHEVRON_LEFT), false).clicked() {
@@ -6840,7 +6978,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  }
              }
              None => page_title(ui, "Settings"),
-@@ -3179,7 +3730,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
+@@ -3179,7 +3735,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
      settings_artists(app, ui); // Signature
      settings_window(app, ui); // Window, Diagnostics
      settings_storage(app, ui);
@@ -6848,7 +6986,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      settings_credits(app, ui);
  }
  
-@@ -3208,7 +3758,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
+@@ -3208,7 +3763,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
          "Signature" => settings_artists(app, ui),
          "Window" | "Diagnostics" => settings_window(app, ui),
          "Storage" => settings_storage(app, ui),
@@ -6856,7 +6994,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          "About Seven" => settings_credits(app, ui),
          _ => {}
      }
-@@ -3328,22 +3877,56 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3328,22 +3882,56 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              let (head, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
              let disc = Rect::from_min_size(head.min, vec2(64.0, 64.0));
              super::fx::avatar(app, ui, disc);
@@ -6919,7 +7057,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  if style == 1 || style == 2 {
                      super::shell::specular_rim(ui.painter(), r, 14.0, style, 1.0);
-@@ -3465,19 +4048,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+@@ -3465,19 +4053,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
                      ],
                  ];
                  let gap = ui.spacing().item_spacing.x;
@@ -6976,7 +7114,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  }
  
                  credit_heading(ui, "STANDING ON GOOD SHOULDERS");
-@@ -3622,6 +4239,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
+@@ -3622,6 +4244,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
          app.backend.request(crate::backend::Req::Logout);
      }
      // The door to Listen together, under the account: the same page the Settings tile opens.
@@ -6984,7 +7122,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
      ui.add_space(28.0);
      ui.vertical_centered(|ui| {
          ui.label(RichText::new(crate::i18n::t("Wanna listen together with someone?")).font(theme::bold(20.0)).color(theme::text()));
-@@ -4027,15 +4645,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
+@@ -4027,15 +4650,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
      });
  }
  
@@ -7012,7 +7150,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          Err(e) => {
              log::warn!("backup failed: {e:#}");
              app.toast(crate::i18n::t("Couldn't save the backup. Try again."));
-@@ -4043,11 +4670,44 @@ fn save_backup(app: &mut App) {
+@@ -4043,11 +4675,44 @@ fn save_backup(app: &mut App) {
      }
  }
  
@@ -7061,7 +7199,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          Ok(b) => b,
          Err(e) => {
              log::warn!("restore: {e:#}");
-@@ -4056,8 +4716,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
+@@ -4056,8 +4721,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
          }
      };
      let ask = format!("{} {}\n\n{}", crate::i18n::t("Playlists in this backup:"), backup.playlists.len(), crate::i18n::t("Restore it and restart Seven?"));
@@ -7072,7 +7210,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          return;
      }
      match crate::backup::stage(app.backend.data_dir(), &backup) {
-@@ -4086,7 +4746,7 @@ fn settings_downloads(ui: &mut Ui) {
+@@ -4086,7 +4751,7 @@ fn settings_downloads(ui: &mut Ui) {
                  crate::downloads::pick_folder(ui.ctx());
              }
              ui.add_space(6.0);
@@ -7081,7 +7219,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  crate::downloads::open_folder();
              }
          });
-@@ -4332,6 +4992,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
+@@ -4332,6 +4997,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
              toggle(ui, &mut app.hero_blur, "Blurred carousel background");
          });
          divider(ui);
@@ -7092,7 +7230,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          let mut language = None;
          setting_row(ui, "Language", Some("Choose the language of the app."), |ui| {
              let current = crate::i18n::CHOICES[usize::from(app.language)].1;
-@@ -4576,66 +5240,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4576,66 +5245,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -7159,7 +7297,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -4904,7 +5508,7 @@ fn network(app: &mut App, ui: &mut Ui) {
+@@ -4904,7 +5513,7 @@ fn network(app: &mut App, ui: &mut Ui) {
              let custom = Setting::Custom(app.proxy_url.trim().to_owned());
              let saved = app.proxy_saved == custom;
              let mut save = false;
@@ -7168,7 +7306,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
                  save = pill(ui, if saved { "Saved" } else { "Save" }, None, !saved).clicked() && !saved;
                  ui.add_space(8.0);
                  ui.label(RichText::new("A password in the address is kept in Windows Credential Manager.").font(theme::regular(12.5)).color(theme::text_dim()));
-@@ -5197,7 +5801,6 @@ fn section_icon(title: &str) -> Option<char> {
+@@ -5197,7 +5806,6 @@ fn section_icon(title: &str) -> Option<char> {
          "Dynamic island" => icon::MUSIC,
          "Player appearance" => icon::DISC_3,
          "Window" => icon::MAXIMIZE_2,
@@ -7176,7 +7314,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
          "Storage" => icon::FOLDER_OPEN,
          "Diagnostics" => icon::HISTORY,
          "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +5829,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +5834,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -7239,7 +7377,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..648f56d1acda2efe3d7977a4f3d2ed91
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +5888,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +5893,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -9000,7 +9138,7 @@ index 06177c3320070baa12af21c59934cbe62b2a8853..1f55e633aee79aaaeb06048a0bced1e1
          spotify_account_row(app, ui, &account, false);
          super::pages::divider(ui);
 diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
-index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe0999c5c11ae 100644
+index ff86531486c439c7bef2dc772f08302b8d45aee4..281412fb5a3ef0d0315e27859ea0b4ea38a16332 100644
 --- a/src/ui/widgets.rs
 +++ b/src/ui/widgets.rs
 @@ -226,17 +226,46 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill
@@ -9151,7 +9289,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
          t => {
              ui.set_width(MENU_W);
              ui.add_space(3.0);
-@@ -1216,18 +1305,73 @@ impl PopupRim for egui::Popup<'_> {
+@@ -1216,18 +1305,79 @@ impl PopupRim for egui::Popup<'_> {
          let ctx = self.ctx().clone();
          let shown = self.show(content);
          if let Some(menu) = &shown {
@@ -9210,6 +9348,12 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
 +        acts.extend(g.picked.iter().cloned().map(Action::Enqueue));
 +        done = true;
 +    }
++    // The picks that are files on this device can be deleted together.
++    let on_device: Vec<Track> = g.picked.iter().filter(|t| crate::downloads::path(&t.id).is_some()).cloned().collect();
++    if !on_device.is_empty() && menu_action(ui, Some(icon::TRASH_2), "Delete from device") {
++        acts.push(Action::DeleteDownloads(on_device));
++        done = true;
++    }
 +    ui.add_space(3.0);
 +    if done {
 +        // The page lets go of the picks, as it does after an action of the bar.
@@ -9229,7 +9373,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
      song_actions(ui, t, liked, remove, true, true, acts);
      // Putting a song in the queue is a section of its own: a move rather than something
      // done to the song itself, and the queue's own rows sit with it.
-@@ -1283,10 +1427,24 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
+@@ -1283,10 +1433,24 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
          let items = set_id.iter().map(|set| (t.id.clone(), set.clone())).collect();
          acts.push(Action::RemoveFromPlaylist { playlist: playlist.clone(), items });
      }
@@ -9256,7 +9400,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
              }
          }
          None => {
-@@ -1298,9 +1456,73 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
+@@ -1298,9 +1462,73 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<&(String
  }
  
  /// Soft drop shadow under a rounded rect (e.g. artwork).
@@ -9332,7 +9476,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
  }
  
  /// Colored ambient halo / drop shadow under artwork.
-@@ -1434,6 +1656,9 @@ pub struct RowOpts {
+@@ -1434,6 +1662,9 @@ pub struct RowOpts {
      /// An artist page's top-song row: the release rides under the title and the row keeps
      /// no columns of its own.
      pub sub_album: bool,
@@ -9342,7 +9486,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
  }
  
  const ROW_H: f32 = 56.0;
-@@ -1460,7 +1685,130 @@ pub fn visible_rows_with(ui: &mut Ui, n: usize, row_h: f32, mut row: impl FnMut(
+@@ -1460,7 +1691,130 @@ pub fn visible_rows_with(ui: &mut Ui, n: usize, row_h: f32, mut row: impl FnMut(
  }
  
  /// Song row: cover (or index), title, artists, album, duration. Click plays.
@@ -9473,7 +9617,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
      let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
      if !ui.is_rect_visible(rect) {
          return base;
-@@ -1534,7 +1882,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
+@@ -1534,7 +1888,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
          t.plays.map(|n| format!("{} plays", crate::backend::compact(n)))
      };
      let mid = wide && !o.sub_album && (o.show_album || o.artist_col);
@@ -9486,7 +9630,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
          (true, true, _) => (avail * 0.45, None, Some(x + avail * 0.5)),
          (true, false, Some(_)) => (avail * 0.45, Some(x + avail * 0.82), Some(x + avail * 0.5)),
          (true, false, None) => (avail * 0.55, None, Some(x + avail * 0.6)),
-@@ -1574,6 +1926,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
+@@ -1574,6 +1932,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
      if let Some(px) = plays_x
          && let Some(p) = &plays
      {
@@ -9496,7 +9640,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
          ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), theme::text_dim());
      }
      if let Some(ax) = album_x {
-@@ -1693,6 +2048,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
+@@ -1693,6 +2054,77 @@ fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32
      next as f32 * step
  }
  
@@ -9574,7 +9718,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
  /// Horizontal scroller that animates between aligned pages of cards or song columns.
  pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
      let sid = egui::Id::unique(("hscroll", id));
-@@ -1718,7 +2144,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1718,7 +2150,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
          target = Some(t);
          ui.ctx().data_mut(|d| d.insert_temp(target_id, t));
      }
@@ -9590,7 +9734,7 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..214f0035ff285a4f75fca38dd66fe099
      if let Some(t) = target {
          let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::SPEED);
          area = area.horizontal_scroll_offset(v);
-@@ -1726,8 +2160,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
+@@ -1726,8 +2166,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width:
              ui.ctx().data_mut(|d| d.remove::<f32>(target_id));
          }
      }
