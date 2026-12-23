@@ -5420,7 +5420,7 @@ index 3592a62cefc5733b83d4a9433a6be51b73dfe3d1..fe9fd7b4b86e4d7c8d9103992c10c838
      if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
          done = true;
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c10d6c08fc 100644
+index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..4ef60175b0a1eea2249efd7e9c072893ef641d27 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -6113,7 +6113,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
      }
  }
  
-@@ -2730,105 +2976,288 @@ fn without_type(sub: &str) -> String {
+@@ -2730,105 +2976,289 @@ fn without_type(sub: &str) -> String {
      }
  }
  
@@ -6390,11 +6390,12 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
      });
 -    ui.add_space(12.0);
 -    if songs.is_empty() {
-+    list_search(ui, &mut app.coll_search, key, toggle_search);
++    // Opened before the box is drawn, so the box takes the keyboard on the frame it appears.
 +    if toggle_search {
 +        let closing = app.coll_search.as_ref().is_some_and(|(fid, _)| fid == key);
 +        app.coll_search = (!closing).then(|| (key.to_owned(), String::new()));
 +    }
++    list_search(ui, &mut app.coll_search, key, toggle_search);
 +    if start_select {
 +        app.selection.start(&app.page);
 +    }
@@ -6478,7 +6479,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
  }
  
  /// The playlists kept in Seven as cards, to sit in the Library's grid like any other playlist.
-@@ -2837,8 +3266,13 @@ pub(super) fn local_playlist_cards() -> Vec<Card> {
+@@ -2837,8 +3267,13 @@ pub(super) fn local_playlist_cards() -> Vec<Card> {
          .iter()
          .map(|p| Card {
              title: p.name.clone(),
@@ -6494,7 +6495,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
              target: Target::Playlist(p.id.clone()),
              round: false,
              links: Vec::new(),
-@@ -2861,9 +3295,9 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2861,9 +3296,9 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      };
      // The page is drawn exactly like a playlist from the account (`collection`): the same
      // cover wash, header, round buttons and list. Only what the account owns is missing.
@@ -6505,7 +6506,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
      let rows = Rows::new(app, now);
      let cover = thumbs.first().map(|t| t.url.clone()).unwrap_or_default();
      let held = app.page_art.as_ref().is_some_and(|(k, _)| k == id);
-@@ -2880,21 +3314,23 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2880,21 +3315,23 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      let mut delete = false;
      let acts = &mut app.actions;
      ui.add_space(18.0);
@@ -6534,7 +6535,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
              ui.add_space(18.0);
              ui.horizontal(|ui| {
                  ui.spacing_mut().item_spacing = vec2(12.0, 0.0);
-@@ -2910,10 +3346,7 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2910,10 +3347,7 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                      ui.set_width(226.0);
                      ui.add_space(3.0);
                      if !tracks.is_empty() && widgets::menu_action(ui, Some(icon::DOWNLOAD), "Download all songs") {
@@ -6546,7 +6547,21 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
                      }
                      if let Some(first) = tracks.first()
                          && widgets::menu_action(ui, Some(icon::RADIO), "Start radio")
-@@ -2951,6 +3384,98 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+@@ -2932,11 +3366,12 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
+             });
+         });
+     });
+-    list_search(ui, &mut app.coll_search, id, toggle_search);
++    // Opened before the box is drawn, so the box takes the keyboard on the frame it appears.
+     if toggle_search {
+         let closing = app.coll_search.as_ref().is_some_and(|(fid, _)| fid == id);
+         app.coll_search = (!closing).then(|| (id.to_owned(), String::new()));
+     }
++    list_search(ui, &mut app.coll_search, id, toggle_search);
+     let query = app.coll_search.as_ref().filter(|(fid, _)| fid == id).map_or("", |(_, q)| q.as_str());
+     let indices = collection_filter(&tracks, query);
+     let filtered: Vec<Track> = indices.as_ref().map_or_else(Vec::new, |indices| indices.iter().map(|&i| tracks[i].clone()).collect());
+@@ -2951,6 +3386,98 @@ fn local_playlist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
      }
  }
  
@@ -6645,7 +6660,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
  // ------------------------------------------------------------------ settings
  
  /// What the box above Settings is looking for: the words typed in it, the group being
-@@ -3053,7 +3578,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
+@@ -3053,7 +3580,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
      ("Window", "Tray, swipes and frame rate"),
      ("Diagnostics", "Logs to help find a bug"),
      ("Storage", "Cache and space used"),
@@ -6653,7 +6668,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
      ("About Seven", "Credits and thanks"),
  ];
  
-@@ -3120,8 +3644,8 @@ fn settings_head(app: &mut App, ui: &mut Ui) {
+@@ -3120,8 +3646,8 @@ fn settings_head(app: &mut App, ui: &mut Ui) {
              Some(name) => {
                  ui.add_space(18.0);
                  if pill(ui, name, Some(icon::CHEVRON_LEFT), false).clicked() {
@@ -6663,7 +6678,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
                  }
              }
              None => page_title(ui, "Settings"),
-@@ -3179,7 +3703,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
+@@ -3179,7 +3705,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
      settings_artists(app, ui); // Signature
      settings_window(app, ui); // Window, Diagnostics
      settings_storage(app, ui);
@@ -6671,7 +6686,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
      settings_credits(app, ui);
  }
  
-@@ -3208,7 +3731,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
+@@ -3208,7 +3733,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
          "Signature" => settings_artists(app, ui),
          "Window" | "Diagnostics" => settings_window(app, ui),
          "Storage" => settings_storage(app, ui),
@@ -6679,7 +6694,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
          "About Seven" => settings_credits(app, ui),
          _ => {}
      }
-@@ -3328,22 +3850,56 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3328,22 +3852,56 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              let (head, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
              let disc = Rect::from_min_size(head.min, vec2(64.0, 64.0));
              super::fx::avatar(app, ui, disc);
@@ -6742,7 +6757,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  if style == 1 || style == 2 {
                      super::shell::specular_rim(ui.painter(), r, 14.0, style, 1.0);
-@@ -3465,19 +4021,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+@@ -3465,19 +4023,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
                      ],
                  ];
                  let gap = ui.spacing().item_spacing.x;
@@ -6799,7 +6814,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
                  }
  
                  credit_heading(ui, "STANDING ON GOOD SHOULDERS");
-@@ -3622,6 +4212,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
+@@ -3622,6 +4214,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
          app.backend.request(crate::backend::Req::Logout);
      }
      // The door to Listen together, under the account: the same page the Settings tile opens.
@@ -6807,7 +6822,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
      ui.add_space(28.0);
      ui.vertical_centered(|ui| {
          ui.label(RichText::new(crate::i18n::t("Wanna listen together with someone?")).font(theme::bold(20.0)).color(theme::text()));
-@@ -4027,15 +4618,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
+@@ -4027,15 +4620,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
      });
  }
  
@@ -6835,7 +6850,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
          Err(e) => {
              log::warn!("backup failed: {e:#}");
              app.toast(crate::i18n::t("Couldn't save the backup. Try again."));
-@@ -4043,11 +4643,44 @@ fn save_backup(app: &mut App) {
+@@ -4043,11 +4645,44 @@ fn save_backup(app: &mut App) {
      }
  }
  
@@ -6884,7 +6899,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
          Ok(b) => b,
          Err(e) => {
              log::warn!("restore: {e:#}");
-@@ -4056,8 +4689,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
+@@ -4056,8 +4691,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
          }
      };
      let ask = format!("{} {}\n\n{}", crate::i18n::t("Playlists in this backup:"), backup.playlists.len(), crate::i18n::t("Restore it and restart Seven?"));
@@ -6895,7 +6910,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
          return;
      }
      match crate::backup::stage(app.backend.data_dir(), &backup) {
-@@ -4086,7 +4719,7 @@ fn settings_downloads(ui: &mut Ui) {
+@@ -4086,7 +4721,7 @@ fn settings_downloads(ui: &mut Ui) {
                  crate::downloads::pick_folder(ui.ctx());
              }
              ui.add_space(6.0);
@@ -6904,7 +6919,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
                  crate::downloads::open_folder();
              }
          });
-@@ -4332,6 +4965,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
+@@ -4332,6 +4967,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
              toggle(ui, &mut app.hero_blur, "Blurred carousel background");
          });
          divider(ui);
@@ -6915,7 +6930,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
          let mut language = None;
          setting_row(ui, "Language", Some("Choose the language of the app."), |ui| {
              let current = crate::i18n::CHOICES[usize::from(app.language)].1;
-@@ -4576,66 +5213,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4576,66 +5215,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -6982,7 +6997,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -4904,7 +5481,7 @@ fn network(app: &mut App, ui: &mut Ui) {
+@@ -4904,7 +5483,7 @@ fn network(app: &mut App, ui: &mut Ui) {
              let custom = Setting::Custom(app.proxy_url.trim().to_owned());
              let saved = app.proxy_saved == custom;
              let mut save = false;
@@ -6991,7 +7006,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
                  save = pill(ui, if saved { "Saved" } else { "Save" }, None, !saved).clicked() && !saved;
                  ui.add_space(8.0);
                  ui.label(RichText::new("A password in the address is kept in Windows Credential Manager.").font(theme::regular(12.5)).color(theme::text_dim()));
-@@ -5197,7 +5774,6 @@ fn section_icon(title: &str) -> Option<char> {
+@@ -5197,7 +5776,6 @@ fn section_icon(title: &str) -> Option<char> {
          "Dynamic island" => icon::MUSIC,
          "Player appearance" => icon::DISC_3,
          "Window" => icon::MAXIMIZE_2,
@@ -6999,7 +7014,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
          "Storage" => icon::FOLDER_OPEN,
          "Diagnostics" => icon::HISTORY,
          "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +5802,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +5804,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -7062,7 +7077,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..0260d14c5bf2f1fa32e51ba8ecbf60c1
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +5861,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +5863,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
