@@ -296,7 +296,10 @@ jobs:
           (cd wx && zip -q -0 -r "$PWD/../widget-base.apk" lib && { [ ! -d assets ] || zip -q -r "$PWD/../widget-base.apk" assets; })
           zip -q -j widget-base.apk jbuild/widget-dex/classes.dex
           "$BT/zipalign" -p -f 4 widget-base.apk widget-aligned.apk
-          KS="$HOME/.android/debug.keystore"
+          # The same key on every build (seven-debug.keystore comes with android.patch): a runner's own
+          # debug key is new each time, and Android then refuses the APK as an update.
+          KS="src/seven-debug.keystore"
+          [ -f "$KS" ] || KS="$HOME/.android/debug.keystore"
           if [ ! -f "$KS" ]; then
             mkdir -p "$HOME/.android"
             keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
