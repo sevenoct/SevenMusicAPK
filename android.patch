@@ -5061,7 +5061,7 @@ index 3592a62cefc5733b83d4a9433a6be51b73dfe3d1..fe9fd7b4b86e4d7c8d9103992c10c838
      if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
          done = true;
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..7d2f7809add12f82ae24ede440bc2ad6546fdebd 100644
+index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..c231d57d77b461729d9583ea1dc06cfcee839779 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -5305,7 +5305,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..7d2f7809add12f82ae24ede440bc2ad6
  fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 +    // The picked songs, for the menus of the rows: while picking, a song's menu acts on all of them.
 +    let group_key = egui::Id::new("group-menu");
-+    ctx.data_mut(|d| d.remove_temp::<widgets::GroupMenu>(group_key));
++    ctx.data_mut(|d| d.remove::<widgets::GroupMenu>(group_key));
 +    if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("group-done"))).unwrap_or(false) {
 +        app.selection.clear();
 +    }
