@@ -779,3 +779,27 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - Belum dikompil/diuji di HP (tanpa cargo). Kurung seimbang; `git apply` di atas base-src + seven.patch menghasilkan pohon identik. Risiko build: let-chain di awal `track_row` (sama gaya dengan kode lain), `UiBuilder::id_salt`, `Pos2: Default` untuk `RowSwipe`.
 - Tidak ada getar (haptic) saat melewati ambang: belum ada helper getar di `layout.rs`; bisa ditambah lewat JNI bila diinginkan.
 - [ ] User: ganti `android.patch` + `progress-android.md`, push, pasang. Tes di Search: geser kanan (harus Add to queue, toast "Added to queue"), geser kiri (Play next, toast "Playing next"), lepas sebelum ambang (kembali, tidak ada aksi), scroll vertikal biasa di atas baris (tidak boleh tersangkut), dan Quick picks di Home (tetap menggulir rak).
+
+## Sesi 27 Des: perbaikan HLS (lagu berhenti) + font bawaan, sama seperti PC
+- Hanya `android.patch` yang berubah; `seven.patch` di repo ini tidak diubah.
+- [x] HLS: `src/hls.rs` baru, probe di byte 1.048.576, `Source::VisionOsHls`. Jika YouTube menolak data setelah 1 MiB, lagu diputar dari HLS (AAC 128). Penanganan macet `READ_STALL` tetap ada.
+- [x] Font bawaan SF Pro Display; "Inter" tersimpan dipindah sekali; opsi "Theme's font" dihapus; Inter tetap ada.
+- [x] PO token (cara Mochy, seperti PC): `src/android/potoken.rs`, WebView tak terlihat lewat JNI, jawaban dibaca dari `document.title` (tanpa file Java baru). Urutan: PO (Opus; AAC untuk download) lalu HLS; istirahat 5 menit bila gagal; token disimpan 1 jam.
+- PO token BELUM diuji di HP. Log: `web player with PO token: <id>` atau `PO token route failed (...)`.
+- [x] `cargo check --target aarch64-linux-android` lolos di sandbox (tanpa NDK asli, hanya cek). APK belum dibuild dan belum dites di HP.
+- [x] Tema bawaan Dark untuk pemasangan baru (theme.rs, Appearance). Pilihan yang sudah tersimpan tidak diubah.
+
+## Sesi 27 Des: fitur Search dari PC dibawa ke Android (android.patch saja)
+- [x] Tab All/Songs/Videos/Albums/Artists/Playlists/In Library; kartu teratas (Artist/Song/Album/Playlist, rim Specular 26/27); urutan All: From your library, Songs, Albums, Artists, Playlists, Music Videos.
+- [x] Playlist buatan pengguna ikut dicari; In Library mencari lagu disukai + download, playlist, album, artis.
+- [x] Judul "Search"; halaman awal: roll, 2 riwayat ketikan, Recently Searched tetap; saat hasil di-scroll hanya tab yang tertahan.
+- [x] Potrait: tab satu baris bisa digeser, kartu teratas ringkas, roll dan riwayat ditumpuk, tombol x riwayat selalu tampil.
+- Tidak berlaku di Android: taskbar player/clock dan FPS menu dynamic island.
+- [x] cargo check aarch64-linux-android lolos. APK BELUM dibuild/dites; filter playlist pengguna belum dites ke YouTube.
+
+## Sesi 27 Des: updater dalam aplikasi (menggantikan keputusan 13 Des yang mematikannya)
+- [x] Alur sama seperti Windows: push = artifact `SevenMusic.apk` untuk dites; tag `v*` = rilis otomatis (APK + RELEASE_NOTES.md), versi aplikasi dari tag. Versi awal v2.1.0.
+- [x] android.patch: updatable di Android, aset `SevenMusic.apk`, `src/android/apk.rs` (salin ke Downloads lewat MediaStore, buka pemasang; izin REQUEST_INSTALL_PACKAGES; Android < 10 membuka halaman rilis), Settings > Updates, catatan versi di sidebar (landscape), popup + kartu kecil (potrait), "What's new".
+- [x] cargo check aarch64-linux-android lolos. APK, workflow, dan pemasangan BELUM dites. Uji: rilis v2.1.0, pasang manual, lalu rilis v2.1.1 dan update dari aplikasi.
+- Kunci tanda tangan tetap seven-debug.keystore (ikut di android.patch): kalau repo publik, pertimbangkan kunci baru di GitHub Secrets.
+- [x] Kartu What's new ("See all notes") disesuaikan untuk potrait: lebar mengikuti layar, di tengah, di atas tab bar. cargo check lolos, belum dites di HP.

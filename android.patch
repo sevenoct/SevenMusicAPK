@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 76adaa6..98f1770 100644
+index 76adaa6..800902d 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -5,6 +5,13 @@ edition = "2024"
@@ -85,7 +85,7 @@ index 76adaa6..98f1770 100644
  [target.'cfg(windows)'.dependencies]
  # Windows Credential Manager, for the Google and Spotify sign-ins.
  keyring = { version = "3.6.3", features = ["windows-native"] }
-@@ -101,5 +116,69 @@ panic = "unwind"
+@@ -101,5 +116,72 @@ panic = "unwind"
  [profile.dev.package."*"]
  opt-level = 2
  
@@ -120,6 +120,9 @@ index 76adaa6..98f1770 100644
 +
 +[[package.metadata.android.uses_permission]]
 +name = "android.permission.INTERNET"
++
++[[package.metadata.android.uses_permission]]
++name = "android.permission.REQUEST_INSTALL_PACKAGES"
 +
 +[[package.metadata.android.uses_permission]]
 +name = "android.permission.ACCESS_NETWORK_STATE"
@@ -215,6 +218,98 @@ NODgxwZvIzf{0)bX%Xk0)
 literal 0
 HcmV?d00001
 
+diff --git a/src/android/apk.rs b/src/android/apk.rs
+new file mode 100644
+index 0000000..73d8e03
+--- /dev/null
++++ b/src/android/apk.rs
+@@ -0,0 +1,86 @@
++//! Hands a downloaded APK to Android's installer. The APK goes through the phone's
++//! Downloads (MediaStore), which gives the installer an address it may read without the
++//! app needing a content provider of its own. Android asks the listener before installing.
++
++use std::path::Path;
++
++use jni::JNIEnv;
++use jni::objects::{JObject, JValue};
++
++const NAME: &str = "SevenMusic-update.apk";
++const MIME: &str = "application/vnd.android.package-archive";
++/// FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK
++const FLAGS: i32 = 0x0000_0001 | 0x1000_0000;
++
++/// Run `f` with a JNI environment for the current thread.
++fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
++    let (vm, _) = crate::layout::raw();
++    if vm == 0 {
++        return Err("the activity is not ready".to_owned());
++    }
++    // SAFETY: the pointer comes from the running activity and stays valid for the process.
++    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
++    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
++    match f(&mut env) {
++        Ok(v) => Ok(v),
++        Err(e) => {
++            let _ = env.exception_clear();
++            Err(e.to_string())
++        }
++    }
++}
++
++pub fn install(apk: &Path) -> anyhow::Result<()> {
++    let bytes = std::fs::read(apk)?;
++    with_env(move |env| hand_over(env, &bytes)).map_err(|e| anyhow::anyhow!("{e}"))
++}
++
++fn put(env: &mut JNIEnv, values: &JObject, key: &str, value: &str) -> jni::errors::Result<()> {
++    let key = env.new_string(key)?;
++    let value = env.new_string(value)?;
++    env.call_method(values, "put", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&key), JValue::Object(&value)])?;
++    Ok(())
++}
++
++fn hand_over(env: &mut JNIEnv, bytes: &[u8]) -> jni::errors::Result<()> {
++    let (_, activity) = crate::layout::raw();
++    // SAFETY: the activity pointer stays valid for the process.
++    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
++    let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
++    // MediaStore's Downloads arrived with Android 10: older phones get the release page.
++    if sdk < 29 {
++        let page = env.new_string(crate::update::RELEASES)?;
++        let uri = env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&page)])?.l()?;
++        let action = env.new_string("android.intent.action.VIEW")?;
++        let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;Landroid/net/Uri;)V", &[JValue::Object(&action), JValue::Object(&uri)])?;
++        env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(FLAGS)])?;
++        env.call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
++        return Ok(());
++    }
++    let resolver = env.call_method(&activity, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
++    let downloads = env.get_static_field("android/provider/MediaStore$Downloads", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")?.l()?;
++    // The copy from the last update is done with. (Only the app's own files are touched.)
++    let clause = env.new_string("_display_name LIKE 'SevenMusic-update%'")?;
++    env.call_method(&resolver, "delete", "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I", &[JValue::Object(&downloads), JValue::Object(&clause), JValue::Object(&JObject::null())])?;
++    let values = env.new_object("android/content/ContentValues", "()V", &[])?;
++    put(env, &values, "_display_name", NAME)?;
++    put(env, &values, "mime_type", MIME)?;
++    let uri = env
++        .call_method(&resolver, "insert", "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;", &[JValue::Object(&downloads), JValue::Object(&values)])?
++        .l()?;
++    let out = env.call_method(&resolver, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;", &[JValue::Object(&uri)])?.l()?;
++    for chunk in bytes.chunks(512 * 1024) {
++        let array = env.byte_array_from_slice(chunk)?;
++        env.call_method(&out, "write", "([B)V", &[JValue::Object(&array)])?;
++        // Each chunk's array is freed at once: there are about a hundred.
++        env.delete_local_ref(array)?;
++    }
++    env.call_method(&out, "close", "()V", &[])?;
++    let action = env.new_string("android.intent.action.VIEW")?;
++    let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::Object(&action)])?;
++    let mime = env.new_string(MIME)?;
++    env.call_method(&intent, "setDataAndType", "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&uri), JValue::Object(&mime)])?;
++    env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(FLAGS)])?;
++    env.call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
++    Ok(())
++}
 diff --git a/src/android/discord.rs b/src/android/discord.rs
 new file mode 100644
 index 0000000..e7e6562
@@ -3556,13 +3651,14 @@ index 0000000..d476ce1
 +    }
 +}
 diff --git a/src/i18n.rs b/src/i18n.rs
-index 5e79370..1c6a320 100644
+index 5e79370..c7d344c 100644
 --- a/src/i18n.rs
 +++ b/src/i18n.rs
-@@ -51,6 +51,15 @@ pub fn t(text: &str) -> &str {
+@@ -51,6 +51,16 @@ pub fn t(text: &str) -> &str {
  }
  
  const TABLE: &[(&str, &str)] = &[
++    ("Install", "Pasang"),
 +    ("All", "Semua"),
 +    ("Videos", "Video"),
 +    ("From your library", "Dari koleksimu"),
@@ -3575,7 +3671,7 @@ index 5e79370..1c6a320 100644
      ("Backup & restore", "Cadangan & pemulihan"),
      ("Save your data or bring it back", "Simpan datamu atau pulihkan"),
      ("Back up", "Cadangkan"),
-@@ -214,6 +223,10 @@ const TABLE: &[(&str, &str)] = &[
+@@ -214,6 +224,10 @@ const TABLE: &[(&str, &str)] = &[
      ("Share", "Bagikan"),
      ("Download", "Unduh"),
      ("Show in folder", "Tampilkan di folder"),
@@ -3586,7 +3682,7 @@ index 5e79370..1c6a320 100644
      ("Remove like", "Batal suka"),
      ("Remove from playlist", "Hapus dari playlist"),
      ("Remove from library", "Hapus dari pustaka"),
-@@ -230,6 +243,8 @@ const TABLE: &[(&str, &str)] = &[
+@@ -230,6 +244,8 @@ const TABLE: &[(&str, &str)] = &[
      ("Shuffle", "Acak"),
      ("Shuffle play", "Putar acak"),
      ("Download all songs", "Unduh semua lagu"),
@@ -3959,7 +4055,7 @@ index 2af95ce..2c095c0 100644
  pub fn remove_track(id: &str, index: usize) {
      let mut s = store();
 diff --git a/src/main.rs b/src/main.rs
-index aaa0537..cbcef92 100644
+index aaa0537..6c1d5aa 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,5 +1,11 @@
@@ -3975,7 +4071,7 @@ index aaa0537..cbcef92 100644
  mod appicon;
  mod apple;
  mod album_logo;
-@@ -21,10 +27,15 @@ mod bestpart;
+@@ -21,10 +27,18 @@ mod bestpart;
  mod bidi;
  mod cache;
  mod deeplink;
@@ -3988,10 +4084,13 @@ index aaa0537..cbcef92 100644
 +#[cfg(target_os = "android")]
 +#[path = "android/potoken.rs"]
 +mod potoken;
++#[cfg(target_os = "android")]
++#[path = "android/apk.rs"]
++mod apk;
  mod images;
  mod island;
  mod jam;
-@@ -32,8 +43,10 @@ mod innertube;
+@@ -32,8 +46,10 @@ mod innertube;
  mod jsc;
  mod lastfm;
  mod localpl;
@@ -4002,7 +4101,7 @@ index aaa0537..cbcef92 100644
  mod media;
  mod model;
  mod motion;
-@@ -48,7 +61,9 @@ mod sysvol;
+@@ -48,7 +64,9 @@ mod sysvol;
  mod theme;
  mod transfer;
  mod translate;
@@ -4012,7 +4111,7 @@ index aaa0537..cbcef92 100644
  mod turnstile;
  mod ui;
  mod update;
-@@ -68,7 +83,41 @@ use crossbeam_channel::unbounded;
+@@ -68,7 +86,41 @@ use crossbeam_channel::unbounded;
  pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
  pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
  
@@ -4054,7 +4153,7 @@ index aaa0537..cbcef92 100644
      // Child-process modes for the webview windows (see login.rs / turnstile.rs).
      let mut args = std::env::args_os().skip(1);
      if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-@@ -112,7 +161,11 @@ fn main() -> eframe::Result {
+@@ -112,7 +164,11 @@ fn main() -> eframe::Result {
      if let Some(link) = link {
          deeplink::push(link);
      }
@@ -4066,7 +4165,7 @@ index aaa0537..cbcef92 100644
      guard_settings(&data_dir());
      backup::apply_pending(&data_dir());
      // Before the window exists, so its first size already follows the choice.
-@@ -136,8 +189,13 @@ fn main() -> eframe::Result {
+@@ -136,8 +192,13 @@ fn main() -> eframe::Result {
          viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
      }
      let renderer = renderer::init(&data_dir());
@@ -4080,7 +4179,7 @@ index aaa0537..cbcef92 100644
          #[cfg(target_os = "linux")]
          event_loop_builder: if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
              && std::env::var_os("BITCHORD_NATIVE_WAYLAND").is_none()
-@@ -221,6 +279,8 @@ fn main() -> eframe::Result {
+@@ -221,6 +282,8 @@ fn main() -> eframe::Result {
  
          let (audio_tx, audio_rx) = unbounded();
          let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
@@ -4089,7 +4188,7 @@ index aaa0537..cbcef92 100644
  
          let data_dir = data_dir();
          let (resp_tx, resp_rx) = unbounded();
-@@ -280,7 +340,13 @@ fn main() -> eframe::Result {
+@@ -280,7 +343,13 @@ fn main() -> eframe::Result {
      let run = eframe::run_native(
          "Seven",
          options,
@@ -4104,7 +4203,7 @@ index aaa0537..cbcef92 100644
      );
      #[cfg(target_os = "linux")]
      {
-@@ -452,12 +518,22 @@ fn data_dir() -> std::path::PathBuf {
+@@ -452,12 +521,22 @@ fn data_dir() -> std::path::PathBuf {
      if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
          return d.into();
      }
@@ -5407,10 +5506,24 @@ index 36582a0..f42c61b 100644
              cu.painter().circle_filled(pos2(rect.right() - 46.0, rect.center().y), 3.5, accent);
          }
 diff --git a/src/ui/integrations.rs b/src/ui/integrations.rs
-index 18a43be..4caf82b 100644
+index 18a43be..538424a 100644
 --- a/src/ui/integrations.rs
 +++ b/src/ui/integrations.rs
-@@ -386,7 +386,11 @@ impl App {
+@@ -229,6 +229,13 @@ impl App {
+ 
+     /// Close the app so the downloaded update installs, then relaunch it.
+     pub(super) fn restart_to_update(&mut self, ctx: &egui::Context) {
++        // Android's installer replaces the app itself, once the listener agrees to it.
++        if cfg!(target_os = "android") {
++            if let Some(u) = &self.updater {
++                u.install(false);
++            }
++            return;
++        }
+         self.restart_for_update = true;
+         self.quit(ctx);
+     }
+@@ -386,7 +393,11 @@ impl App {
          let dir = self.backend.data_dir().join("media-cover");
          self.backend.spawn(async move {
              let res = async {
@@ -5492,7 +5605,7 @@ index 480a592..667d050 100644
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f5..e7dde18 100644
+index 82ee8f5..2a30e93 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -5579,21 +5692,7 @@ index 82ee8f5..e7dde18 100644
              suggestions: Default::default(),
              suggest_cache: VecDeque::new(),
              suggest_sel: None,
-@@ -1504,11 +1529,8 @@ impl App {
-             help_open: false,
-             // First launch of a newer version than last time: show what changed.
-             // YTM_WHATS_NEW=1 shows the card for this version regardless.
--            whats_new: {
--                let current = crate::update::current_version();
--                let last = get("last_version");
--                (std::env::var_os("YTM_WHATS_NEW").is_some() || last.is_some_and(|v| crate::update::newer(&current, &v))).then_some(current)
--            },
-+            // Android is replaced by hand, not updated from inside: no "Updated to" card.
-+            whats_new: None,
-             restart_for_update: false,
-             proxy_saved: crate::proxy::active().clone(),
-             proxy_mode: crate::proxy::active().clone(),
-@@ -1604,6 +1626,7 @@ impl App {
+@@ -1604,6 +1629,7 @@ impl App {
              idle_open: get("idle_open").and_then(|v| v.parse().ok()).filter(|v| IDLE_OPEN_CHOICES.iter().any(|(s, _)| s == v)).unwrap_or(60),
              np_gradient: get("np_gradient").is_none_or(|v| v == "1"),
              hero_blur: get("hero_blur").is_some_and(|v| v == "1"),
@@ -5601,7 +5700,7 @@ index 82ee8f5..e7dde18 100644
              fresh: get("anim_bg").is_none(),
              net: None,
              swipe_nav: get("swipe_nav").is_some_and(|v| v == "1"),
-@@ -1697,8 +1720,9 @@ impl App {
+@@ -1697,8 +1723,9 @@ impl App {
              lyrics_extras: None,
              lyrics_share: None,
              extras_asked: None,
@@ -5613,7 +5712,7 @@ index 82ee8f5..e7dde18 100644
              lyric_prefs: lyric_prefs::Prefs::load(&get),
              lyric_view: Default::default(),
              sidebar_lyric_view: Default::default(),
-@@ -1826,6 +1850,33 @@ impl App {
+@@ -1826,6 +1853,33 @@ impl App {
          self.page_loaded();
      }
  
@@ -5647,7 +5746,7 @@ index 82ee8f5..e7dde18 100644
      fn nav_back(&mut self) {
          if self.np_open {
              self.np_open = false;
-@@ -2306,7 +2357,14 @@ impl App {
+@@ -2306,7 +2360,14 @@ impl App {
      /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
      /// edge on, and a little more for its shadow.
      fn bar_height(&self) -> f32 {
@@ -5663,7 +5762,7 @@ index 82ee8f5..e7dde18 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2446,20 @@ impl App {
+@@ -2388,8 +2449,20 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -5684,7 +5783,7 @@ index 82ee8f5..e7dde18 100644
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2631,12 @@ impl eframe::App for App {
+@@ -2561,8 +2634,12 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -5697,7 +5796,7 @@ index 82ee8f5..e7dde18 100644
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2646,7 @@ impl eframe::App for App {
+@@ -2572,7 +2649,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -5706,7 +5805,7 @@ index 82ee8f5..e7dde18 100644
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2675,9 @@ impl eframe::App for App {
+@@ -2601,6 +2678,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -5716,7 +5815,7 @@ index 82ee8f5..e7dde18 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2691,9 @@ impl eframe::App for App {
+@@ -2614,7 +2694,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -5727,7 +5826,7 @@ index 82ee8f5..e7dde18 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2705,7 @@ impl eframe::App for App {
+@@ -2626,7 +2708,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -5736,7 +5835,7 @@ index 82ee8f5..e7dde18 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2716,7 @@ impl eframe::App for App {
+@@ -2637,7 +2719,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -5745,7 +5844,7 @@ index 82ee8f5..e7dde18 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2735,13 @@ impl eframe::App for App {
+@@ -2656,6 +2738,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -5759,7 +5858,7 @@ index 82ee8f5..e7dde18 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2766,15 @@ impl eframe::App for App {
+@@ -2680,13 +2769,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -5779,7 +5878,7 @@ index 82ee8f5..e7dde18 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2785,7 @@ impl eframe::App for App {
+@@ -2697,6 +2788,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -5787,7 +5886,7 @@ index 82ee8f5..e7dde18 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2800,14 @@ impl eframe::App for App {
+@@ -2711,7 +2803,14 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -5803,7 +5902,7 @@ index 82ee8f5..e7dde18 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2860,20 @@ impl eframe::App for App {
+@@ -2764,6 +2863,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -5824,7 +5923,7 @@ index 82ee8f5..e7dde18 100644
          // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
-@@ -2834,6 +2944,7 @@ impl eframe::App for App {
+@@ -2834,6 +2947,7 @@ impl eframe::App for App {
          let b = |v: bool| if v { "1" } else { "0" }.to_owned();
          storage.set_string("autoplay", b(self.autoplay));
          storage.set_string("recent_searches", serde_json::to_string(&self.recent_searches).unwrap_or_default());
@@ -5832,7 +5931,7 @@ index 82ee8f5..e7dde18 100644
          storage.set_string("jam_name", self.jam.name.clone());
          storage.set_string("jam_server", self.jam_server.clone());
          storage.set_string("jam_user", self.jam_user.clone());
-@@ -2912,6 +3023,7 @@ impl eframe::App for App {
+@@ -2912,6 +3026,7 @@ impl eframe::App for App {
          }
          if dev_var("YTM_FONT").is_none() {
              storage.set_string("font", theme::font_choice());
@@ -5840,7 +5939,7 @@ index 82ee8f5..e7dde18 100644
          }
          storage.set_string("anim_bg", b(self.anim_bg));
          storage.set_string("smooth_fps", b(self.smooth_fps));
-@@ -2940,6 +3052,7 @@ impl eframe::App for App {
+@@ -2940,6 +3055,7 @@ impl eframe::App for App {
          storage.set_string("idle_open", self.idle_open.to_string());
          storage.set_string("np_gradient", b(self.np_gradient));
          storage.set_string("hero_blur", b(self.hero_blur));
@@ -5848,6 +5947,85 @@ index 82ee8f5..e7dde18 100644
          storage.set_string("swipe_nav", b(self.swipe_nav));
          storage.set_string("auto_updates", b(self.auto_updates));
          storage.set_string("swipe_invert", b(self.swipe_invert));
+@@ -2993,7 +3109,7 @@ impl eframe::App for App {
+         }
+         // A downloaded update installs only when the user restarted for it; nothing is
+         // installed behind their back as the app closes.
+-        let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
++        let update_ready = !cfg!(target_os = "android") && self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
+         if update_ready {
+             // eframe has saved and flushed app.ron by now (its save runs before
+             // on_exit), so the backup goes into the update carrying this session's
+diff --git a/src/ui/notes.rs b/src/ui/notes.rs
+index b2b5c00..9d7cd14 100644
+--- a/src/ui/notes.rs
++++ b/src/ui/notes.rs
+@@ -257,7 +257,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
+             let sub = if d.ready && !installable {
+                 match &live {
+                     Some(crate::update::State::Available { .. }) => format!("You're on {}. Update now to download and install the new version.", crate::update::current_version()),
+-                    Some(crate::update::State::Downloading { .. }) if queued => format!("You're on {}. Downloading the new version. Seven restarts when it's done.", crate::update::current_version()),
++                    Some(crate::update::State::Downloading { .. }) if queued => format!("You're on {}. Downloading the new version. {}", crate::update::current_version(), if cfg!(target_os = "android") { "Android asks to install it when it's here." } else { "Seven restarts when it's done." }),
+                     Some(crate::update::State::Downloading { .. }) => format!("You're on {}. Downloading the new version…", crate::update::current_version()),
+                     _ => format!("You're on {}. The new version is on its way.", crate::update::current_version()),
+                 }
+@@ -366,7 +366,7 @@ pub fn mini(app: &mut App, ctx: &egui::Context) {
+         .order(egui::Order::Foreground)
+         .pivot(egui::Align2::RIGHT_BOTTOM)
+         // Above the player bar, at the right.
+-        .fixed_pos(egui::pos2(screen.right() - 20.0, screen.bottom() - 112.0))
++        .fixed_pos(egui::pos2(screen.right() - if crate::layout::portrait() { 12.0 } else { 20.0 }, screen.bottom() - if crate::layout::portrait() { 176.0 } else { 112.0 }))
+         .show(ctx, |ui| {
+             surface().inner_margin(Margin::symmetric(16, 14)).show(ui, |ui| {
+                 ui.set_width(268.0);
+@@ -384,7 +384,7 @@ pub fn mini(app: &mut App, ctx: &egui::Context) {
+                     _ => {
+                         ui.horizontal(|ui| {
+                             ui.spacing_mut().item_spacing.x = 8.0;
+-                            restart = widgets::pill(ui, crate::i18n::t("Restart"), None, true).clicked();
++                            restart = widgets::pill(ui, crate::i18n::t(if cfg!(target_os = "android") { "Install" } else { "Restart" }), None, true).clicked();
+                             later = widgets::pill(ui, crate::i18n::t("Later"), None, false).clicked();
+                         });
+                     }
+@@ -516,7 +516,15 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
+         return;
+     }
+     let screen = ctx.content_rect();
+-    let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height() - 20.0);
++    // Held upright: as wide as the screen allows, and above the tab bar and the player.
++    let phone = crate::layout::portrait();
++    let width = if phone { (screen.width() - 54.0).min(330.0) } else { 330.0 };
++    let at = if phone {
++        // Centred: the frame adds 30 to the width.
++        egui::pos2(screen.center().x + (width + 30.0) / 2.0, screen.bottom() - 176.0)
++    } else {
++        egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height() - 20.0)
++    };
+     let t = theme::anim_bool(ctx, "whats-new-in", true, 0.35);
+     let (mut dismiss, mut all) = (false, false);
+     egui::Area::new(egui::Id::unique("whats-new"))
+@@ -526,7 +534,7 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
+         .show(ctx, |ui| {
+             ui.multiply_opacity(t);
+             let plate = surface().stroke(Stroke::NONE).corner_radius(14).inner_margin(Margin { left: 18, right: 12, top: 14, bottom: 16 }).show(ui, |ui| {
+-                ui.set_width(330.0);
++                ui.set_width(width);
+                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                 ui.horizontal_top(|ui| {
+                     ui.vertical(|ui| {
+@@ -548,10 +556,10 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
+                     let faint = more > 0 && i == lines.len() - 1;
+                     let color = if faint { theme::text_dim() } else { body_color() };
+                     let mut j = LayoutJob::single_section(l.clone(), TextFormat { font_id: theme::regular(13.5), color, ..Default::default() });
+-                    j.wrap.max_width = 300.0;
++                    j.wrap.max_width = width - 30.0;
+                     j.wrap.max_rows = 1;
+                     let g = ui.fonts_mut(|f| f.layout_job(j));
+-                    let (rect, _) = ui.allocate_exact_size(vec2(318.0, 22.0), egui::Sense::hover());
++                    let (rect, _) = ui.allocate_exact_size(vec2(width - 12.0, 22.0), egui::Sense::hover());
+                     if !faint {
+                         ui.painter().circle_filled(egui::pos2(rect.left() + 5.0, rect.center().y), 2.2, color);
+                     }
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
 index a21bc7b..271a051 100644
 --- a/src/ui/nowplaying.rs
@@ -7037,7 +7215,7 @@ index 3592a62..fe9fd7b 100644
      if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
          done = true;
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250f..24898d1 100644
+index dc7250f..b93766a 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -7782,13 +7960,13 @@ index dc7250f..24898d1 100644
 +                    library_line(ui, c, acts);
 +                }
 +                list(ui, &own_songs.iter().collect::<Vec<_>>(), acts);
-+            }
+             }
 +            if !songs.is_empty() {
 +                if result_head(ui, "Songs", songs.len() > 4) {
 +                    see = Some(SearchTab::Songs);
 +                }
 +                list(ui, &songs[..songs.len().min(4)], acts);
-             }
++            }
 +            card_row_plain(ui, "s-albums", "Albums", &r.albums, acts);
 +            card_row_plain(ui, "s-artists", "Artists", &r.artists, acts);
 +            card_row_plain(ui, "s-pl", "Playlists", &r.playlists, acts);
@@ -7908,15 +8086,13 @@ index dc7250f..24898d1 100644
 +            _ if active.is_some() => Action::TogglePlay,
 +            Target::Song(t) => Action::Radio(t.clone()),
 +            t => Action::PlayCollection(t.clone(), false),
-+        });
+         });
 +    } else if resp.clicked() {
 +        acts.push(match &c.target {
 +            Target::Song(t) if pick => Action::TransferPick(t.clone()),
 +            t => Action::Open(t.clone()),
-         });
-     }
--    card_row_plain(ui, "s-artists", "Artists", &r.artists, acts);
--    card_row_plain(ui, "s-albums", "Albums", &r.albums, acts);
++        });
++    }
 +    widgets::menu_popup(egui::Popup::context_menu(&resp), widgets::MENU_W, |ui| widgets::card_menu_contents(ui, c, liked, acts));
 +}
 +
@@ -7971,7 +8147,9 @@ index dc7250f..24898d1 100644
 +        ui.add_space(18.0);
 +        ui.label(RichText::new(crate::i18n::t("Nothing in your library matches")).font(theme::bold(20.0)).color(theme::text()));
 +        return;
-+    }
+     }
+-    card_row_plain(ui, "s-artists", "Artists", &r.artists, acts);
+-    card_row_plain(ui, "s-albums", "Albums", &r.albums, acts);
 +    let rows = Rows::new(app, now);
 +    let liked = &app.liked;
 +    let acts = &mut app.actions;
@@ -7999,8 +8177,8 @@ index dc7250f..24898d1 100644
 +            grid(ui, cards, acts);
 +        }
 +    }
-+}
-+
+ }
+ 
 +/// Library playlists and hearted songs with `q` in their name, a few of each.
 +fn library_matches(app: &App, q: &str) -> (Vec<Card>, Vec<Track>) {
 +    let q = q.trim().to_lowercase();
@@ -8043,8 +8221,8 @@ index dc7250f..24898d1 100644
 +    if resp.clicked() {
 +        acts.push(Action::Open(c.target.clone()));
 +    }
- }
- 
++}
++
 +/// Apple's search landing below its recents: the storefront's own category bricks,
 +/// read from the same page the site draws them on.
  /// Apple's search landing: what was opened from the last few searches, with its artwork.
@@ -8980,15 +9158,7 @@ index dc7250f..24898d1 100644
  // ------------------------------------------------------------------ settings
  
  /// What the box above Settings is looking for: the words typed in it, the group being
-@@ -3053,7 +3935,6 @@ const SETTINGS_GROUPS: &[(&str, &str)] = &[
-     ("Window", "Tray, swipes and frame rate"),
-     ("Diagnostics", "Logs to help find a bug"),
-     ("Storage", "Cache and space used"),
--    ("Updates", "Versions and what's new"),
-     ("About Seven", "Credits and thanks"),
- ];
- 
-@@ -3120,8 +4001,8 @@ fn settings_head(app: &mut App, ui: &mut Ui) {
+@@ -3120,8 +4002,8 @@ fn settings_head(app: &mut App, ui: &mut Ui) {
              Some(name) => {
                  ui.add_space(18.0);
                  if pill(ui, name, Some(icon::CHEVRON_LEFT), false).clicked() {
@@ -8998,23 +9168,7 @@ index dc7250f..24898d1 100644
                  }
              }
              None => page_title(ui, "Settings"),
-@@ -3179,7 +4060,6 @@ fn settings_groups_all(app: &mut App, ui: &mut Ui) {
-     settings_artists(app, ui); // Signature
-     settings_window(app, ui); // Window, Diagnostics
-     settings_storage(app, ui);
--    settings_updates(app, ui);
-     settings_credits(app, ui);
- }
- 
-@@ -3208,7 +4088,6 @@ fn settings_group_page(app: &mut App, ui: &mut Ui, group: &str) {
-         "Signature" => settings_artists(app, ui),
-         "Window" | "Diagnostics" => settings_window(app, ui),
-         "Storage" => settings_storage(app, ui),
--        "Updates" => settings_updates(app, ui),
-         "About Seven" => settings_credits(app, ui),
-         _ => {}
-     }
-@@ -3328,22 +4207,56 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
+@@ -3328,22 +4210,56 @@ fn settings_profile(app: &mut App, ui: &mut Ui) {
              let (head, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
              let disc = Rect::from_min_size(head.min, vec2(64.0, 64.0));
              super::fx::avatar(app, ui, disc);
@@ -9077,7 +9231,75 @@ index dc7250f..24898d1 100644
                  ui.painter().rect_filled(r, 14.0, theme::glass(0.07));
                  if style == 1 || style == 2 {
                      super::shell::specular_rim(ui.painter(), r, 14.0, style, 1.0);
-@@ -3465,19 +4378,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
+@@ -3422,6 +4338,67 @@ fn credit_heading(ui: &mut Ui, title: &str) {
+     ui.add_space(12.0);
+ }
+ 
++/// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
++/// Settings › Updates: the version running, a check on demand, and where the one in
++/// flight has got to. The app also looks by itself shortly after it opens and every six
++/// hours; a version it finds is offered in a dialog with its notes, and downloaded
++/// right away only if Auto updates is on.
++fn settings_updates(app: &mut App, ui: &mut Ui) {
++    use crate::update::State;
++    section_label(ui, "Updates", None);
++    let state = app.updater.as_ref().map_or(State::Idle, |u| u.state());
++    let running = crate::update::current_version();
++    let desc = match &state {
++        State::Idle => format!("Seven {running}. It looks for a newer version by itself after it opens, then every six hours."),
++        State::Checking => "Looking for a newer version…".to_owned(),
++        State::UpToDate => format!("You're on the latest version, Seven {running}."),
++        State::Available { version } => format!("Seven {version} is available. Download it when you're ready."),
++        State::Downloading { version, percent, .. } => format!("Downloading Seven {version}… {percent}%"),
++        State::Ready { version, .. } => format!("Seven {version} is downloaded. Restart the app to finish installing it."),
++        State::Failed(why) => format!("Couldn't check for updates: {why}"),
++    };
++    let (mut check, mut restart, mut notes, mut download, mut history) = (false, false, false, false, false);
++    settings_card(ui, |ui| {
++        setting_row(ui, "Check for updates", Some(desc.as_str()), |ui| match &state {
++            State::Ready { .. } => restart = pill(ui, "Install update", None, true).clicked(),
++            State::Available { .. } => download = pill(ui, "Download", None, true).clicked(),
++            State::Checking | State::Downloading { .. } => {
++                ui.label(egui::RichText::new("Working…").font(theme::semibold(14.0)).color(theme::text_dim()));
++            }
++            _ => check = pill(ui, "Check now", None, false).clicked(),
++        });
++        divider(ui);
++        setting_row(ui, "Auto updates", Some("Download a new version as soon as it's found. Turn it off and Seven only tells you about it, and waits for you to download it. Either way it only installs when you tap Install."), |ui| {
++            toggle(ui, &mut app.auto_updates, "Auto updates");
++        });
++        divider(ui);
++        setting_row(ui, "What's new", Some("The release notes of the version you're running."), |ui| {
++            notes = pill(ui, "Read", None, false).clicked();
++        });
++        divider(ui);
++        setting_row(ui, "Version history", Some("The notes of the last few releases together, handy if you skipped some versions."), |ui| {
++            history = pill(ui, "Show", None, false).clicked();
++        });
++    });
++    if check && let Some(u) = &app.updater {
++        u.check();
++        // The note under the logo follows this check too, and shows what's new on "Up to date".
++        super::tabbar::check_pressed(ui.ctx());
++    }
++    if download && let Some(u) = &app.updater {
++        u.download();
++    }
++    if restart {
++        app.restart_to_update(ui.ctx());
++    }
++    if notes {
++        app.notes_dialog = Some(super::notes::NotesDialog { version: running, ready: false });
++    }
++    if history {
++        app.history_open = true;
++    }
++}
++
+ /// Who made Seven, and what it stands on. Shown only when the page isn't being searched.
+ fn settings_credits(app: &App, ui: &mut Ui) {
+     if !search_of(ui).words.is_empty() {
+@@ -3465,19 +4442,53 @@ fn settings_credits(app: &App, ui: &mut Ui) {
                      ],
                  ];
                  let gap = ui.spacing().item_spacing.x;
@@ -9134,7 +9356,7 @@ index dc7250f..24898d1 100644
                  }
  
                  credit_heading(ui, "STANDING ON GOOD SHOULDERS");
-@@ -3622,6 +4569,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
+@@ -3622,6 +4633,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
          app.backend.request(crate::backend::Req::Logout);
      }
      // The door to Listen together, under the account: the same page the Settings tile opens.
@@ -9142,7 +9364,7 @@ index dc7250f..24898d1 100644
      ui.add_space(28.0);
      ui.vertical_centered(|ui| {
          ui.label(RichText::new(crate::i18n::t("Wanna listen together with someone?")).font(theme::bold(20.0)).color(theme::text()));
-@@ -4027,15 +4975,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
+@@ -4027,15 +5039,24 @@ fn settings_backup(app: &mut App, ui: &mut Ui) {
      });
  }
  
@@ -9170,7 +9392,7 @@ index dc7250f..24898d1 100644
          Err(e) => {
              log::warn!("backup failed: {e:#}");
              app.toast(crate::i18n::t("Couldn't save the backup. Try again."));
-@@ -4043,11 +5000,44 @@ fn save_backup(app: &mut App) {
+@@ -4043,11 +5064,44 @@ fn save_backup(app: &mut App) {
      }
  }
  
@@ -9219,7 +9441,7 @@ index dc7250f..24898d1 100644
          Ok(b) => b,
          Err(e) => {
              log::warn!("restore: {e:#}");
-@@ -4056,8 +5046,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
+@@ -4056,8 +5110,8 @@ pub(super) fn restore_backup(app: &mut App, ctx: &egui::Context) {
          }
      };
      let ask = format!("{} {}\n\n{}", crate::i18n::t("Playlists in this backup:"), backup.playlists.len(), crate::i18n::t("Restore it and restart Seven?"));
@@ -9230,7 +9452,7 @@ index dc7250f..24898d1 100644
          return;
      }
      match crate::backup::stage(app.backend.data_dir(), &backup) {
-@@ -4086,7 +5076,7 @@ fn settings_downloads(ui: &mut Ui) {
+@@ -4086,7 +5140,7 @@ fn settings_downloads(ui: &mut Ui) {
                  crate::downloads::pick_folder(ui.ctx());
              }
              ui.add_space(6.0);
@@ -9239,7 +9461,7 @@ index dc7250f..24898d1 100644
                  crate::downloads::open_folder();
              }
          });
-@@ -4332,6 +5322,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
+@@ -4332,6 +5386,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
              toggle(ui, &mut app.hero_blur, "Blurred carousel background");
          });
          divider(ui);
@@ -9250,7 +9472,7 @@ index dc7250f..24898d1 100644
          let mut language = None;
          setting_row(ui, "Language", Some("Choose the language of the app."), |ui| {
              let current = crate::i18n::CHOICES[usize::from(app.language)].1;
-@@ -4576,66 +5570,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4576,66 +5634,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -9317,7 +9539,7 @@ index dc7250f..24898d1 100644
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -4904,7 +5838,7 @@ fn network(app: &mut App, ui: &mut Ui) {
+@@ -4904,7 +5902,7 @@ fn network(app: &mut App, ui: &mut Ui) {
              let custom = Setting::Custom(app.proxy_url.trim().to_owned());
              let saved = app.proxy_saved == custom;
              let mut save = false;
@@ -9326,7 +9548,7 @@ index dc7250f..24898d1 100644
                  save = pill(ui, if saved { "Saved" } else { "Save" }, None, !saved).clicked() && !saved;
                  ui.add_space(8.0);
                  ui.label(RichText::new("A password in the address is kept in Windows Credential Manager.").font(theme::regular(12.5)).color(theme::text_dim()));
-@@ -4976,7 +5910,7 @@ pub(super) fn paint_app_icon(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
+@@ -4976,7 +5974,7 @@ pub(super) fn paint_app_icon(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
  /// Returns the new choice ("" for the theme's).
  fn font_picker(ui: &mut Ui) -> Option<String> {
      let current = theme::font_choice();
@@ -9335,7 +9557,7 @@ index dc7250f..24898d1 100644
      let just_opened = btn.clicked();
      let mut picked = None;
      egui::Popup::menu(&btn).show_rim(|ui| {
-@@ -4995,7 +5929,6 @@ fn font_picker(ui: &mut Ui) -> Option<String> {
+@@ -4995,7 +5993,6 @@ fn font_picker(ui: &mut Ui) -> Option<String> {
                      ui.close();
                  }
              };
@@ -9343,15 +9565,7 @@ index dc7250f..24898d1 100644
              for name in theme::BUNDLED_FONTS {
                  row(ui, name, name);
              }
-@@ -5197,7 +6130,6 @@ fn section_icon(title: &str) -> Option<char> {
-         "Dynamic island" => icon::MUSIC,
-         "Player appearance" => icon::DISC_3,
-         "Window" => icon::MAXIMIZE_2,
--        "Updates" => icon::DOWNLOAD,
-         "Storage" => icon::FOLDER_OPEN,
-         "Diagnostics" => icon::HISTORY,
-         "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +6158,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +6223,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -9414,7 +9628,7 @@ index dc7250f..24898d1 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +6217,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +6282,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -9428,7 +9642,7 @@ index dc7250f..24898d1 100644
      let text_h = title_g.size().y + desc_g.size().y + 3.0;
      let (rect, resp) = ui.allocate_exact_size(vec2(w, (text_h + 26.0).max(58.0)), Sense::click());
      let resp = named(resp, title).on_hover_cursor(egui::CursorIcon::PointingHand);
-@@ -5420,3 +6383,16 @@ mod library_tests {
+@@ -5420,3 +6448,16 @@ mod library_tests {
          assert_eq!(without_type(""), "");
      }
  }
@@ -9917,7 +10131,7 @@ index 3b3cac7..ffd8d00 100644
      // Frames only while it fades in or out; in between it just waits.
      if (0.25..4.1).contains(&age) {
 diff --git a/src/ui/tabbar.rs b/src/ui/tabbar.rs
-index 0af8bdc..ad5c29e 100644
+index 0af8bdc..db48f19 100644
 --- a/src/ui/tabbar.rs
 +++ b/src/ui/tabbar.rs
 @@ -25,8 +25,8 @@ use crate::theme;
@@ -10027,13 +10241,10 @@ index 0af8bdc..ad5c29e 100644
              if matches!(app.page, Page::Search(_)) {
                  return;
              }
-@@ -157,7 +209,334 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
-         .show(ctx, |ui| bar(app, ui, room));
-     cards(app, ctx, pos2(at.x, bottom));
-     logo(app, ctx, screen);
--    update_note(app, ctx, screen);
-+}
-+
+@@ -160,6 +212,334 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
+     update_note(app, ctx, screen);
+ }
+ 
 +
 +/// The tab bar for an upright phone: the rail laid on its side. One glass pill along the
 +/// bottom with a liquid glass pill behind the tab that is open; hold it and it swells into a
@@ -10360,148 +10571,30 @@ index 0af8bdc..ad5c29e 100644
 +    if let Some(Page::Playlist(id)) = open_target {
 +        app.actions.push(Action::Open(crate::model::Target::Playlist(id)));
 +    }
- }
- 
++}
++
  /// The mark, flat at the window's bottom left beside the player; a tap opens Settings at its About Seven card.
-@@ -194,137 +573,6 @@ fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
-     });
- }
- 
--/// A check was asked for by hand (the note under the logo, or Settings' "Check now"): the note
--/// reads "Checking…" and then the result, and "Up to date" brings the what's-new card back.
--/// Settings uses this too, so the two ways of asking behave the same.
--pub fn check_pressed(ctx: &egui::Context) {
--    let now = ctx.input(|i| i.time);
--    ctx.data_mut(|d| {
--        d.insert_temp(egui::Id::new("update-note-tap"), now);
--        d.remove_temp::<f64>(egui::Id::new("update-note-done"));
--    });
--}
--
--/// Small print under the logo: the version number while nothing is going on. A tap checks for
--/// updates: it reads "Checking…", then the result ("Up to date") for a moment, then goes back
--/// to the version. A download in progress, or one ready to install, shows in its place.
--fn update_note(app: &mut App, ctx: &egui::Context, screen: Rect) {
--    use crate::update::State;
--    use std::time::Duration;
--    // The shortest time "Checking…" stays up, and how long the result stays after it.
--    const MIN_CHECK: f64 = 0.8;
--    const SHOW_RESULT: f64 = 2.5;
--    let state = app.updater.as_ref().map_or(State::Idle, |u| u.state());
--    let now = ctx.input(|i| i.time);
--    let (tap_id, done_id) = (egui::Id::new("update-note-tap"), egui::Id::new("update-note-done"));
--    let tap: Option<f64> = ctx.data(|d| d.get_temp(tap_id));
--    let done: Option<f64> = ctx.data(|d| d.get_temp(done_id));
--    let clear = |ctx: &egui::Context| {
--        ctx.data_mut(|d| {
--            d.remove_temp::<f64>(tap_id);
--            d.remove_temp::<f64>(done_id);
--        });
--    };
--    let (text, ready) = match &state {
--        State::Downloading { percent, .. } => {
--            clear(ctx);
--            (format!("Downloading\n{percent}%"), false)
--        }
--        State::Ready { .. } => {
--            clear(ctx);
+ fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
+     // Raised a little: the update note stands under it.
+@@ -232,7 +612,7 @@ fn update_note(app: &mut App, ctx: &egui::Context, screen: Rect) {
+         }
+         State::Ready { .. } => {
+             clear(ctx);
 -            ("Restart to\nupdate".to_owned(), true)
--        }
--        State::Available { .. } => {
--            clear(ctx);
--            ("Update\navailable".to_owned(), true)
--        }
--        _ => {
--            let mut text = format!("v{}", crate::update::current_version());
--            if let Some(t0) = tap {
--                let busy = now - t0 < MIN_CHECK;
--                let result = match &state {
--                    State::UpToDate => Some("Up to date"),
--                    State::Failed(_) => Some("Check failed"),
--                    _ => None,
--                };
--                if matches!(state, State::Checking) || (busy && result.is_some()) {
--                    text = "Checking…".to_owned();
--                    if busy {
--                        ctx.request_repaint_after(Duration::from_secs_f64(MIN_CHECK - (now - t0) + 0.05));
--                    }
--                } else if let Some(r) = result {
--                    let at = done.unwrap_or(now);
--                    if done.is_none() {
--                        ctx.data_mut(|d| d.insert_temp(done_id, now));
--                        // Tapped and already on the latest: the corner card with what's new in
--                        // this version shows again, like after an update.
--                        if matches!(state, State::UpToDate) {
--                            app.whats_new = Some(crate::update::current_version());
--                        }
--                    }
--                    if now - at < SHOW_RESULT {
--                        text = r.to_owned();
--                        ctx.request_repaint_after(Duration::from_secs_f64(SHOW_RESULT - (now - at) + 0.05));
--                    } else {
--                        clear(ctx);
--                    }
--                } else {
--                    clear(ctx);
--                }
--            }
--            (text, false)
--        }
--    };
--    let cell = Rect::from_center_size(pos2(screen.left() + EDGE + W / 2.0, screen.bottom() - 26.0), vec2(W, 26.0));
--    let accent = app.accent_color();
--    let mut tapped = false;
--    egui::Area::new(egui::Id::new("tab-bar-update-area")).fixed_pos(cell.min).order(egui::Order::Middle).show(ctx, |ui| {
--        let (rect, resp) = ui.allocate_exact_size(cell.size(), Sense::click());
--        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Check for updates");
--        let glow = theme::anim_bool(ui.ctx(), "tab-bar-update-h", resp.hovered(), 0.15);
--        // Dark on light pages, white on dark ones, like the logo above.
--        let on_light = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("pages-light"))).unwrap_or(false);
--        let a = (140.0 + 90.0 * glow) as u8;
--        // "Update available" breathes slowly, so it reads as waiting for you.
--        let pulse = if matches!(state, State::Available { .. }) {
--            ui.ctx().request_repaint_after(Duration::from_millis(40));
--            0.62 + 0.38 * (0.5 + 0.5 * (ui.input(|i| i.time) * std::f64::consts::TAU / 2.4).sin() as f32)
--        } else {
--            1.0
--        };
--        let ink = if ready {
--            accent.gamma_multiply(pulse)
--        } else if on_light {
--            egui::Color32::from_black_alpha(a)
--        } else {
--            egui::Color32::from_white_alpha(a)
--        };
--        let lines: Vec<&str> = text.split('\n').collect();
--        let size = if lines.len() == 1 { 10.5 } else { 9.5 };
--        let top = rect.center().y - (lines.len() as f32 - 1.0) * 5.5;
--        for (i, line) in lines.iter().enumerate() {
--            ui.painter().text(pos2(rect.center().x, top + 11.0 * i as f32), egui::Align2::CENTER_CENTER, *line, theme::semibold(size), ink);
--        }
--        tapped = resp.clicked();
--    });
--    if !tapped {
--        return;
--    }
--    match state {
--        State::Ready { .. } => app.restart_to_update(ctx),
--        // Automatic updates are off: the tap opens the notice, where Download is.
--        State::Available { version } => app.notes_dialog = Some(super::notes::NotesDialog { version, ready: true }),
--        State::Downloading { .. } => {}
--        State::Checking => check_pressed(ctx),
--        _ => {
--            if let Some(u) = &app.updater {
--                u.check();
--                check_pressed(ctx);
--            }
--        }
--    }
--}
--
- /// What sat at the foot of the sidebar: the update card and the transfer's progress.
- fn cards(app: &mut App, ctx: &egui::Context, bar_at: egui::Pos2) {
-     let ready = app.updater.as_ref().and_then(|u| match u.state() {
-@@ -366,7 +614,7 @@ pub fn library_chips(app: &mut App, ui: &mut Ui) {
++            ("Install\nupdate".to_owned(), true)
+         }
+         State::Available { .. } => {
+             clear(ctx);
+@@ -347,7 +727,7 @@ fn cards(app: &mut App, ctx: &egui::Context, bar_at: egui::Pos2) {
+                 ui.add_space(6.0);
+             }
+             if let Some(v) = &ready
+-                && widgets::pill(ui, &format!("Restart to update to {v}"), None, true).clicked()
++                && widgets::pill(ui, &format!("Install update {v}"), None, true).clicked()
+             {
+                 restart = true;
+             }
+@@ -366,7 +746,7 @@ pub fn library_chips(app: &mut App, ui: &mut Ui) {
          ("Songs", Page::Library(LibTab::History)),
          ("Albums", Page::Library(LibTab::Albums)),
          ("Artists", Page::Library(LibTab::Artists)),
@@ -10510,7 +10603,7 @@ index 0af8bdc..ad5c29e 100644
          ("Local", Page::Local),
          ("Uploads", Page::Library(LibTab::Uploads)),
          ("New", Page::New),
-@@ -530,6 +778,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
+@@ -530,6 +910,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
      (Rect::from_min_size(pos2(cell.left(), top + rel), cell.size()), lift)
  }
  
@@ -10529,7 +10622,7 @@ index 0af8bdc..ad5c29e 100644
  /// A soft shadow under a row that is picked up.
  fn lift_shadow(ui: &Ui, cover: Rect, radius: f32, lift: f32) {
      if lift > 0.0 {
-@@ -567,25 +827,27 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -567,25 +959,27 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let tab_at = |y: f32| ((y - oy - PAD) / SLOT).floor().clamp(0.0, 3.0) as usize;
      let pointer = ui.input(|i| i.pointer.latest_pos());
      let pressed = resp.is_pointer_button_down_on();
@@ -10564,7 +10657,7 @@ index 0af8bdc..ad5c29e 100644
      let (start_secs, end_secs) = if down { (back_secs, front_secs) } else { (front_secs, back_secs) };
      let start = glide(&ctx, "tab-bar-start", target, start_secs);
      let end = glide(&ctx, "tab-bar-end", target, end_secs);
-@@ -636,8 +898,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -636,8 +1030,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
          let _ = resp.clone().on_hover_text(crate::i18n::t(TABS[tab_at(p.y)].name));
      }
      // A tap opens the tab under it; a drag opens the one it is let go on.
@@ -10575,7 +10668,7 @@ index 0af8bdc..ad5c29e 100644
              let tab = tab_at(p.y);
              if tab == 3 {
                  // Settings always opens at its home, at its top, wherever it was left.
-@@ -664,6 +927,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -664,6 +1059,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let mut play_song: Option<crate::model::Track> = None;
      let mut pin_open: Option<crate::model::Target> = None;
      let mut open_target: Option<Page> = None;
@@ -10584,7 +10677,7 @@ index 0af8bdc..ad5c29e 100644
      // A row picked up to be moved, and a move that was just let go.
      let carry_id = egui::Id::new("rail-carry");
      let mut carry: Option<Carry> = ctx.data(|d| d.get_temp::<Option<Carry>>(carry_id)).flatten();
-@@ -715,7 +980,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -715,7 +1112,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  // pinned song, a playlist): any row can be carried past any other.
                  let top = ui.cursor().top();
                  for (i, row) in items.iter().enumerate() {
@@ -10595,7 +10688,7 @@ index 0af8bdc..ad5c29e 100644
                      if !ui.is_rect_visible(cell) {
                          continue;
                      }
-@@ -766,6 +1033,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -766,6 +1165,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                              }
                              ui.close();
                          }
@@ -10610,7 +10703,7 @@ index 0af8bdc..ad5c29e 100644
                      });
                      if resp.clicked() {
                          match &row.kind {
-@@ -777,6 +1052,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -777,6 +1184,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  }
              });
      });
@@ -11797,6 +11890,89 @@ index ff86531..281412f 100644
      let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
          ui.set_min_width(content_width);
          add(ui)
+diff --git a/src/update.rs b/src/update.rs
+index ed8a452..b4d0d2c 100644
+--- a/src/update.rs
++++ b/src/update.rs
+@@ -111,6 +111,10 @@ pub fn current_version() -> String {
+ /// beside the exe, or on Linux `install.sh` its `install.txt`), or on macOS runs from
+ /// an app bundle that isn't the portable one, so it's safe to update in place.
+ pub fn installed() -> bool {
++    // The APK hands a newer one to Android's installer.
++    if cfg!(target_os = "android") {
++        return true;
++    }
+     if std::env::var_os("YTM_UPDATE_FORCE").is_some() {
+         return true;
+     }
+@@ -137,6 +141,9 @@ pub fn in_place() -> bool {
+ /// The release asset this copy updates from: on Windows the zip the workflow publishes
+ /// with every release, elsewhere the BitChord names.
+ fn asset_name(version: &str) -> String {
++    if cfg!(target_os = "android") {
++        return "SevenMusic.apk".to_owned();
++    }
+     if cfg!(windows) {
+         return "Seven-windows.zip".to_owned();
+     }
+@@ -472,7 +479,9 @@ impl Updater {
+             }
+         }
+         let unpacked = self.dir.join(format!("bitchord-{version}"));
+-        let ready = if cfg!(target_os = "macos") && !portable {
++        let ready = if cfg!(target_os = "android") {
++            path
++        } else if cfg!(target_os = "macos") && !portable {
+             open_dmg(&path, &unpacked)?
+         } else if portable || cfg!(unix) {
+             unzip_exe(&path, &unpacked)?
+@@ -487,15 +496,29 @@ impl Updater {
+     /// (if `relaunch`) start the updated app.
+     pub fn install(&self, relaunch: bool) {
+         let State::Ready { installer, .. } = self.state() else { return };
+-        let exe = std::env::current_exe().unwrap_or_default();
+-        #[cfg(target_os = "macos")]
+-        if let (Some(new), Some(app)) = (bundle_of(&installer), bundle_of(&exe)) {
+-            return replace_bundle(new, app, relaunch);
++        #[cfg(target_os = "android")]
++        {
++            let _ = relaunch;
++            // Copying the APK takes a moment: not on the drawing thread.
++            std::thread::spawn(move || {
++                if let Err(e) = crate::apk::install(&installer) {
++                    log::warn!("update install failed: {e:#}");
++                }
++            });
++            return;
++        }
++        #[cfg(not(target_os = "android"))]
++        {
++            let exe = std::env::current_exe().unwrap_or_default();
++            #[cfg(target_os = "macos")]
++            if let (Some(new), Some(app)) = (bundle_of(&installer), bundle_of(&exe)) {
++                return replace_bundle(new, app, relaunch);
++            }
++            #[cfg(all(unix, not(target_os = "android")))]
++            replace_binary(&installer, &exe, relaunch);
++            #[cfg(windows)]
++            self.run_installer(&installer, &exe, relaunch);
+         }
+-        #[cfg(unix)]
+-        replace_binary(&installer, &exe, relaunch);
+-        #[cfg(windows)]
+-        self.run_installer(&installer, &exe, relaunch);
+     }
+ 
+     #[cfg(windows)]
+@@ -551,7 +574,7 @@ fn swap_exe(new: &Path, exe: &Path, relaunch: bool) {
+ 
+ /// Linux: rename the new binary over this one. The running process keeps its copy
+ /// open until it exits; the next launch runs the new one.
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "android")))]
+ fn replace_binary(new: &Path, exe: &Path, relaunch: bool) {
+     use std::os::unix::fs::PermissionsExt;
+     let tmp = exe.with_file_name(".bitchord.new");
 diff --git a/src/webmusic.rs b/src/webmusic.rs
 index e131286..a9733dd 100644
 --- a/src/webmusic.rs
