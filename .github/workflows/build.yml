@@ -132,6 +132,19 @@ jobs:
           git apply --whitespace=nowarn "../mine/$PATCH"
           git apply --whitespace=nowarn "../mine/$ANDROID_PATCH"
 
+      # As on Windows: the updater reads releases from the repository this runs in (the
+      # source says OWNER/REPO), and a tag such as v2.1.1 becomes the version the app reports.
+      - name: Point the updater here and take the version from the tag
+        shell: bash
+        run: |
+          cd src
+          sed -i "s#OWNER/REPO#${GITHUB_REPOSITORY}#g" src/update.rs
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+            sed -i "0,/^version = \"[^\"]*\"/s//version = \"$v\"/" Cargo.toml
+            sed -i '/^name = "bitchord"$/{n;s/^version = .*/version = "'"$v"'"/}' Cargo.lock
+          fi
+
       - name: Make the launcher icons from icon.png
         shell: bash
         run: |
@@ -320,6 +333,23 @@ jobs:
         with:
           path: SevenMusic.apk
           archive: false
+
+      # Push a tag that starts with v (for example v2.1.0) and the APK is also published as a
+      # GitHub release, with RELEASE_NOTES.md as the text the app shows as "What's new".
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f mine/RELEASE_NOTES.md ]; then notes=(--notes-file mine/RELEASE_NOTES.md); else notes=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" SevenMusic.apk \
+            --repo "$GITHUB_REPOSITORY" --title "Seven Music $GITHUB_REF_NAME" "${notes[@]}" \
+            || gh release upload "$GITHUB_REF_NAME" SevenMusic.apk \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          if [ -f mine/RELEASE_NOTES.md ]; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file mine/RELEASE_NOTES.md
+          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
