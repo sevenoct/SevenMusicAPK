@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 76adaa62254d55adff362c08515642c77ea5477e..fdea7a8297202be08ddd9263814676bb1d99680f 100644
+index 76adaa6..98f1770 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -5,6 +5,13 @@ edition = "2024"
@@ -42,7 +42,7 @@ index 76adaa62254d55adff362c08515642c77ea5477e..fdea7a8297202be08ddd9263814676bb
  # Reading app.ron the way eframe does, to tell a good copy from a broken one (main.rs).
  ron = "0.12"
  roxmltree = "0.21.1"
-@@ -43,15 +49,11 @@ sha1 = "0.10.7"
+@@ -43,25 +49,34 @@ sha1 = "0.10.7"
  sha2 = "0.10.9"
  hmac = "0.12.1"
  serde_json = "1.0.151"
@@ -60,7 +60,8 @@ index 76adaa62254d55adff362c08515642c77ea5477e..fdea7a8297202be08ddd9263814676bb
  mp4ameta = "0.13.0"
  md-5 = "0.10"
  unicode-normalization = "0.1.26"
-@@ -59,9 +61,22 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "i
+-symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "isomp4", "flac"] }
++symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "isomp4", "flac", "aac"] }
  rusty-opus = "1.0.2"
  unicode-bidi = "0.3"
  
@@ -159,64 +160,64 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..e0734e14a4feb2d396f0e9d7f864de6c2233e457
 GIT binary patch
 literal 2682
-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
-Ly|P>Wg^a%ehmXs6
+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
+NODgxwZvIzf{0)bX%Xk0)
 
 literal 0
 HcmV?d00001
 
 diff --git a/src/android/discord.rs b/src/android/discord.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7e656234e4811fc3a283b0ce926370b9fd132ef
+index 0000000..e7e6562
 --- /dev/null
 +++ b/src/android/discord.rs
 @@ -0,0 +1,150 @@
@@ -372,7 +373,7 @@ index 0000000000000000000000000000000000000000..e7e656234e4811fc3a283b0ce926370b
 +}
 diff --git a/src/android/filedialog.rs b/src/android/filedialog.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..69a1578c4a365b9e7134ef4d745e1d0d0d05b46e
+index 0000000..69a1578
 --- /dev/null
 +++ b/src/android/filedialog.rs
 @@ -0,0 +1,147 @@
@@ -525,7 +526,7 @@ index 0000000000000000000000000000000000000000..69a1578c4a365b9e7134ef4d745e1d0d
 +}
 diff --git a/src/android/layout.rs b/src/android/layout.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b712d00b0ab905a52cb31c33ee0f4e38a5d9aca
+index 0000000..9b712d0
 --- /dev/null
 +++ b/src/android/layout.rs
 @@ -0,0 +1,645 @@
@@ -1176,7 +1177,7 @@ index 0000000000000000000000000000000000000000..9b712d00b0ab905a52cb31c33ee0f4e3
 +}
 diff --git a/src/android/login.rs b/src/android/login.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a4ead2f217139b92a6294cf4d7353850f7b2c99
+index 0000000..8a4ead2
 --- /dev/null
 +++ b/src/android/login.rs
 @@ -0,0 +1,239 @@
@@ -1421,7 +1422,7 @@ index 0000000000000000000000000000000000000000..8a4ead2f217139b92a6294cf4d735385
 +}
 diff --git a/src/android/media.rs b/src/android/media.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..85aa9a98dd2f7fd3666c69313e21ae555dfc2ac9
+index 0000000..09890db
 --- /dev/null
 +++ b/src/android/media.rs
 @@ -0,0 +1,378 @@
@@ -1803,9 +1804,243 @@ index 0000000000000000000000000000000000000000..85aa9a98dd2f7fd3666c69313e21ae55
 +        }
 +    }
 +}
+diff --git a/src/android/potoken.rs b/src/android/potoken.rs
+new file mode 100644
+index 0000000..9f859ba
+--- /dev/null
++++ b/src/android/potoken.rs
+@@ -0,0 +1,228 @@
++//! PO tokens on Android: the same BotGuard script as the PC app, in a WebView that is
++//! never shown. It answers through `document.title`, so no Java class is needed.
++
++use std::path::PathBuf;
++use std::sync::Mutex;
++use std::sync::mpsc::channel;
++use std::time::{Duration, Instant};
++
++use jni::JNIEnv;
++use jni::objects::{GlobalRef, JObject, JString, JValue};
++
++/// Command-line flag of the desktop child process; unused on Android.
++pub const FLAG: &str = "--potoken";
++
++/// The WebView, built once and kept until a mint fails.
++static VIEW: Mutex<Option<GlobalRef>> = Mutex::new(None);
++/// Tokens already minted, by identifier. Well inside the life of the attestation behind them.
++static CACHE: Mutex<Vec<(String, String, Instant)>> = Mutex::new(Vec::new());
++const KEEP: Duration = Duration::from_secs(60 * 60);
++const KEEP_MOST: usize = 200;
++
++fn cached(identifier: &str) -> Option<String> {
++    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
++    cache.retain(|(.., at)| at.elapsed() < KEEP);
++    cache.iter().find(|(id, ..)| id == identifier).map(|(_, token, _)| token.clone())
++}
++
++fn remember(identifier: &str, token: &str) {
++    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
++    cache.retain(|(id, ..)| id != identifier);
++    if cache.len() >= KEEP_MOST {
++        cache.remove(0);
++    }
++    cache.push((identifier.to_owned(), token.to_owned(), Instant::now()));
++}
++
++/// Drop every saved token: YouTube turned one down.
++pub fn forget() {
++    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
++}
++
++const SCRIPT: &str = r#"
++(function () {
++  if (location.hostname !== 'www.youtube.com') return;
++  const KEY = 'O43z0dpjhgX20SCx4KAo', API = 'AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw';
++  const post = (m) => window.ipc.postMessage(m);
++  const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/\./g, '=')), (c) => c.charCodeAt(0));
++  let minter = null, born = 0, life = 0;
++
++  async function json(url, headers, body) {
++    const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
++    if (!r.ok) throw new Error(url.split('?')[0] + ' HTTP ' + r.status);
++    return r.json();
++  }
++
++  async function attest() {
++    const att = await json('/youtubei/v1/att/get?prettyPrint=false', { 'content-type': 'application/json' }, {
++      context: { client: { clientName: 'WEB', clientVersion: '2.20261201.00.00' } },
++      engagementType: 'ENGAGEMENT_TYPE_UNBOUND',
++    });
++    const c = att.bgChallenge;
++    if (!c) throw new Error('no challenge');
++    let url = c.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
++    if (url.startsWith('//')) url = 'https:' + url;
++    const host = new URL(url).hostname;
++    if (!/(^|\.)(google\.com|youtube\.com|gstatic\.com)$/.test(host)) throw new Error('untrusted interpreter ' + host);
++    await new Promise((ok, no) => {
++      const s = document.createElement('script');
++      s.src = url; s.onload = ok; s.onerror = () => no(new Error('interpreter did not load'));
++      document.documentElement.appendChild(s);
++    });
++    const vm = window[c.globalName];
++    if (!vm || !vm.a) throw new Error('no BotGuard VM');
++    const signal = [];
++    const snapshot = await new Promise((ok, no) => {
++      vm.a(c.program, (take) => setTimeout(() => take(ok, [undefined, undefined, signal, undefined]), 0),
++        true, undefined, () => {}, [[], []]);
++      setTimeout(() => no(new Error('snapshot timed out')), 10000);
++    });
++    const it = await json('/api/jnn/v1/GenerateIT', {
++      'content-type': 'application/json+protobuf', 'x-goog-api-key': API, 'x-user-agent': 'grpc-web-javascript/0.1',
++    }, [KEY, snapshot]);
++    if (!it[0] || !signal[0]) throw new Error('no integrity token');
++    minter = await signal[0](bytes(it[0]));
++    born = Date.now();
++    life = Math.max((it[1] || 3600) - 600, 60) * 1000;
++  }
++
++  let queue = Promise.resolve();
++  window.mint = (id) => {
++    queue = queue.then(async () => {
++      try {
++        if (!minter || Date.now() - born > life) await attest();
++        const out = await minter(new TextEncoder().encode(id));
++        post('token ' + btoa(String.fromCharCode(...out)).replace(/\+/g, '-').replace(/\//g, '_'));
++      } catch (e) {
++        minter = null;
++        post('failed ' + String(e && e.message || e).replace(/\s+/g, ' '));
++      }
++    });
++  };
++  addEventListener('load', () => post('ready'));
++})();
++"#;
++
++/// Run `f` with a JNI environment for the current thread.
++fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
++    let (vm, _) = crate::layout::raw();
++    if vm == 0 {
++        return Err("the activity is not ready".to_owned());
++    }
++    // SAFETY: the pointer comes from the running activity and stays valid for the process.
++    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
++    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
++    match f(&mut env) {
++        Ok(v) => Ok(v),
++        Err(e) => {
++            let _ = env.exception_clear();
++            Err(e.to_string())
++        }
++    }
++}
++
++/// Run `f` on the Java main thread, where a WebView must be used, and wait for its answer.
++fn on_main<T: Send + 'static>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T> + Send + 'static) -> anyhow::Result<T> {
++    let app = crate::layout::app().ok_or_else(|| anyhow::anyhow!("the activity is not ready"))?;
++    let (tx, rx) = channel();
++    app.run_on_java_main_thread(Box::new(move || {
++        let _ = tx.send(with_env(f));
++    }));
++    rx.recv_timeout(Duration::from_secs(10))?.map_err(|e| anyhow::anyhow!("{e}"))
++}
++
++fn build(env: &mut JNIEnv) -> jni::errors::Result<GlobalRef> {
++    let (_, activity) = crate::layout::raw();
++    // SAFETY: the activity pointer stays valid for the process.
++    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
++    let webview = env.new_object("android/webkit/WebView", "(Landroid/content/Context;)V", &[JValue::Object(&activity)])?;
++    let settings = env.call_method(&webview, "getSettings", "()Landroid/webkit/WebSettings;", &[])?.l()?;
++    env.call_method(&settings, "setJavaScriptEnabled", "(Z)V", &[JValue::Bool(1)])?;
++    // The same one the token is used with.
++    let agent = env.new_string(crate::webmusic::UA)?;
++    env.call_method(&settings, "setUserAgentString", "(Ljava/lang/String;)V", &[JValue::Object(&agent)])?;
++    // An empty page that counts as YouTube's origin.
++    let html = format!("<html><head><title></title></head><body><script>window.ipc={{postMessage:function(m){{document.title=m}}}};{SCRIPT}</script></body></html>");
++    let base = env.new_string("https://www.youtube.com/")?;
++    let html = env.new_string(html)?;
++    let mime = env.new_string("text/html")?;
++    let charset = env.new_string("utf-8")?;
++    env.call_method(
++        &webview,
++        "loadDataWithBaseURL",
++        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
++        &[JValue::Object(&base), JValue::Object(&html), JValue::Object(&mime), JValue::Object(&charset), JValue::Object(&JObject::null())],
++    )?;
++    env.new_global_ref(&webview)
++}
++
++fn title(view: &GlobalRef) -> anyhow::Result<String> {
++    let view = view.clone();
++    on_main(move |env| {
++        let got = env.call_method(&view, "getTitle", "()Ljava/lang/String;", &[])?.l()?;
++        if got.is_null() {
++            return Ok(String::new());
++        }
++        let text: String = env.get_string(&JString::from(got))?.into();
++        Ok(text)
++    })
++}
++
++fn run_script(view: &GlobalRef, script: String) -> anyhow::Result<()> {
++    let view = view.clone();
++    on_main(move |env| {
++        let script = env.new_string(script)?;
++        env.call_method(&view, "evaluateJavascript", "(Ljava/lang/String;Landroid/webkit/ValueCallback;)V", &[JValue::Object(&script), JValue::Object(&JObject::null())])?;
++        Ok(())
++    })
++}
++
++/// The first title that `wanted` accepts.
++fn wait_title(view: &GlobalRef, wanted: impl Fn(&str) -> bool) -> anyhow::Result<String> {
++    let started = Instant::now();
++    loop {
++        let now = title(view)?;
++        if wanted(&now) {
++            return Ok(now);
++        }
++        anyhow::ensure!(started.elapsed() < Duration::from_secs(20), "the token page gave no answer");
++        std::thread::sleep(Duration::from_millis(100));
++    }
++}
++
++fn ask(view: &GlobalRef, identifier: &str) -> anyhow::Result<String> {
++    let id = serde_json::Value::from(identifier);
++    run_script(view, format!("document.title='busy';window.mint({id})"))?;
++    let line = wait_title(view, |t| t.starts_with("token ") || t.starts_with("failed "))?;
++    match line.strip_prefix("token ") {
++        Some(t) => Ok(t.to_owned()),
++        None => Err(anyhow::anyhow!("{line}")),
++    }
++}
++
++/// A token bound to `identifier`. Blocks; call it off the main thread.
++pub fn mint(_profile_dir: PathBuf, identifier: &str) -> anyhow::Result<String> {
++    if let Some(token) = cached(identifier) {
++        return Ok(token);
++    }
++    let mut slot = VIEW.lock().unwrap_or_else(|e| e.into_inner());
++    let answer = (|| {
++        if slot.is_none() {
++            let view = on_main(build)?;
++            wait_title(&view, |t| t == "ready")?;
++            *slot = Some(view);
++        }
++        ask(slot.as_ref().unwrap(), identifier)
++    })();
++    match &answer {
++        Ok(token) => remember(identifier, token),
++        Err(_) => {
++            if let Some(view) = slot.take() {
++                let _ = on_main(move |env| env.call_method(&view, "destroy", "()V", &[]).map(|_| ()));
++            }
++        }
++    }
++    answer
++}
++
++pub fn child_main(_profile_dir: PathBuf) {}
 diff --git a/src/android/tray.rs b/src/android/tray.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..47a69260e1bd1ef033424fcbcd7bb9cb0a2ffb65
+index 0000000..47a6926
 --- /dev/null
 +++ b/src/android/tray.rs
 @@ -0,0 +1,28 @@
@@ -1839,7 +2074,7 @@ index 0000000000000000000000000000000000000000..47a69260e1bd1ef033424fcbcd7bb9cb
 +}
 diff --git a/src/android/turnstile.rs b/src/android/turnstile.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2bb3a333f0ecdeea17a5d531b6e38baa2b1368ca
+index 0000000..2bb3a33
 --- /dev/null
 +++ b/src/android/turnstile.rs
 @@ -0,0 +1,11 @@
@@ -1855,7 +2090,7 @@ index 0000000000000000000000000000000000000000..2bb3a333f0ecdeea17a5d531b6e38baa
 +
 +pub fn child_main(_profile_dir: PathBuf) {}
 diff --git a/src/backend.rs b/src/backend.rs
-index 85a61a7226e85ee61081f173a503134888139012..120798ad3a073b7c91fa043214b8ba03da386dbd 100644
+index 85a61a7..b3b4e4f 100644
 --- a/src/backend.rs
 +++ b/src/backend.rs
 @@ -346,7 +346,9 @@ pub enum Resp {
@@ -1880,7 +2115,27 @@ index 85a61a7226e85ee61081f173a503134888139012..120798ad3a073b7c91fa043214b8ba03
  
  /// How long a song's best part is waited for. It marks a button on the artwork, not the
  /// music: an answer that misses the window leaves the song without one until it's asked
-@@ -1061,8 +1067,13 @@ impl Backend {
+@@ -606,6 +612,10 @@ pub struct Backend {
+     /// High quality: with Premium, every song goes through the signed-in web player
+     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
+     hq: Arc<std::sync::atomic::AtomicBool>,
++    /// YouTube refused the visionOS file streams here: songs play from HLS this session.
++    visionos_hls: Arc<std::sync::atomic::AtomicBool>,
++    /// When the PO token route last failed: it rests for `PO_REST` before the next try.
++    po_failed: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+     /// The listener's hi-res addons, in the order their links were given.
+     hires: Arc<std::sync::RwLock<Vec<Arc<hires::Client>>>>,
+     /// Ask the addons for Dolby Atmos renditions when they offer one.
+@@ -648,7 +658,7 @@ impl Backend {
+         {
+             log::warn!("proxy relay: {e:#}");
+         }
+-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), hires: Default::default(), atmos: Default::default(), disable_direct: Default::default(), reverted: Default::default(), songs: Default::default(), videos: Default::default() };
++        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), visionos_hls: Default::default(), po_failed: Default::default(), hires: Default::default(), atmos: Default::default(), disable_direct: Default::default(), reverted: Default::default(), songs: Default::default(), videos: Default::default() };
+         backend.keep_signed_in();
+         Ok(backend)
+     }
+@@ -1061,8 +1071,13 @@ impl Backend {
                      Resp::PlayQueue { target, tracks }
                  }
                  Req::Download { track: t, for_video } => {
@@ -1896,7 +2151,16 @@ index 85a61a7226e85ee61081f173a503134888139012..120798ad3a073b7c91fa043214b8ba03
                  }
                  Req::Play { video_id, generation, at, report, song_of, song, track } => match self.start_playback(&video_id, song_of.as_ref(), song, track.as_ref(), generation, at, report).await {
                      Ok(()) => return Ok(None),
-@@ -1548,7 +1559,7 @@ impl Backend {
+@@ -1525,7 +1540,7 @@ impl Backend {
+         let reverted = self.reverted.lock().unwrap().contains(&video_id);
+         let replay = self.current.lock().unwrap().take().filter(|(id, s)| !reverted && *id == video_id && s.is_complete()).map(|(_, s)| s);
+         let ready = match prefetched {
+-            Some((id, s)) if id == video_id => Some(s),
++            Some((id, s)) if id == video_id && s.error().is_none() => Some(s),
+             // Replaying the current song keeps the next one's prefetch.
+             other if replay.is_some() => {
+                 *self.prefetched.lock().unwrap() = other;
+@@ -1548,7 +1563,7 @@ impl Backend {
                  if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
                      return Ok(());
                  }
@@ -1905,7 +2169,7 @@ index 85a61a7226e85ee61081f173a503134888139012..120798ad3a073b7c91fa043214b8ba03
                      Ok(s) => s,
                      // The song won't play: the music video still does.
                      Err(e) if song.is_some() => {
-@@ -1558,7 +1569,7 @@ impl Backend {
+@@ -1558,7 +1573,7 @@ impl Backend {
                          if was_carried {
                              let _ = self.tx.send(Resp::PlayingAs { generation, listed: listed.to_owned(), song: None });
                          }
@@ -1914,7 +2178,7 @@ index 85a61a7226e85ee61081f173a503134888139012..120798ad3a073b7c91fa043214b8ba03
                      }
                      Err(e) => return Err(e),
                  }
-@@ -1782,6 +1793,17 @@ impl Backend {
+@@ -1782,6 +1797,17 @@ impl Backend {
          ytm::searched_song(&self.api, video).await
      }
  
@@ -1932,8 +2196,247 @@ index 85a61a7226e85ee61081f173a503134888139012..120798ad3a073b7c91fa043214b8ba03
      async fn open_stream(&self, video_id: &str, prefetch: bool, track: Option<&Track>) -> anyhow::Result<Arc<Shared>> {
          let id = video_id.to_owned();
          if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
+@@ -1792,15 +1818,24 @@ impl Backend {
+         if let Some(data) = s.data {
+             return Ok(Shared::from_bytes_with_format(data, s.duration_ms, s.loudness_db, s.format, s.info));
+         }
+-        let shared = Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info, prefetch);
+-        self.rt.spawn(stream::download(
+-            self.http(),
+-            s.url,
+-            s.user_agent,
+-            shared.clone(),
+-            Some(self.refresher(source, video_id, s.format, track.cloned())),
+-            s.ranging,
+-        ));
++        let shared = match &s.segments {
++            Some(seg) => Shared::segmented(seg.iter().map(|x| x.0).collect(), s.duration_ms, s.loudness_db, prefetch),
++            None => Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info.clone(), prefetch),
++        };
++        let refresh = Some(self.refresher(source, video_id, s.format.clone(), track.cloned()));
++        let media = s.media();
++        let (this, buffer) = (self.clone(), shared.clone());
++        self.rt.spawn(async move {
++            stream::download(this.http(), media, s.user_agent, buffer.clone(), refresh, s.ranging).await;
++            // Fresh visionOS file URLs refused too: go HLS for the rest of the session. The
++            // song that was cut off reopens where it stopped.
++            if source == Source::VisionOs && buffer.refused() && !this.visionos_hls.swap(true, Ordering::Relaxed) {
++                log::warn!("visionOS file streams are refused here; using another route from now on");
++            }
++            if source == Source::WebPo && buffer.refused() {
++                this.po_refused();
++            }
++        });
+         Ok(shared)
+     }
+ 
+@@ -1814,7 +1849,7 @@ impl Backend {
+                 let s = this.resolve_from(source, &id, format.clone(), track.as_ref()).await?;
+                 // The buffer is laid out for the format it started with.
+                 anyhow::ensure!(s.format == format, "the stream changed format");
+-                Ok(s.url)
++                Ok(s.media())
+             })
+         })
+     }
+@@ -1831,8 +1866,9 @@ impl Backend {
+             (source, s)
+         };
+         log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
+-        let shared = Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info, false);
+-        stream::download(self.http(), s.url, s.user_agent, shared.clone(), Some(self.refresher(source, &t.id, s.format, Some(t.clone()))), s.ranging).await;
++        let shared = Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info.clone(), false);
++        let media = s.media();
++        stream::download(self.http(), media, s.user_agent, shared.clone(), Some(self.refresher(source, &t.id, s.format, Some(t.clone()))), s.ranging).await;
+         if let Some(e) = shared.error() {
+             anyhow::bail!("{e}");
+         }
+@@ -1898,9 +1934,23 @@ impl Backend {
+                 Err(e) => log::warn!("high quality stream failed for {video_id} ({e:#}); using standard quality"),
+             }
+         }
++        if self.visionos_hls.load(Ordering::Relaxed)
++            && let Some(found) = self.uncut_stream(video_id, best).await
++        {
++            return Ok(found);
++        }
+         let opus = if best { stream::Format::Aac } else { stream::Format::Opus };
+         match self.resolve_from(Source::VisionOs, video_id, opus, None).await {
+-            Ok(s) => Ok((Source::VisionOs, s)),
++            Ok(s) => {
++                // Cut off after the first MiB: take a route that isn't.
++                if !self.plays_past_first_blocks(&s).await
++                    && let Some(found) = self.uncut_stream(video_id, best).await
++                {
++                    self.visionos_hls.store(true, Ordering::Relaxed);
++                    return Ok(found);
++                }
++                Ok((Source::VisionOs, s))
++            }
+             Err(first) => {
+                 // The visionOS player refuses some songs outright (age-gated, or marked as
+                 // made for kids). The web player — signed in when there's an account, and
+@@ -1923,6 +1973,55 @@ impl Backend {
+         }
+     }
+ 
++    /// googlevideo sometimes answers the first blocks of a stream and then refuses the rest
++    /// (HTTP 403), and a fresh URL doesn't help: the song starts, goes silent and spins.
++    /// Two bytes from just past the first blocks tell that before the song starts, so
++    /// another source can be tried. Anything but a 403 (a slow network, say) passes.
++    async fn plays_past_first_blocks(&self, s: &ResolvedStream) -> bool {
++        const AT: u64 = 1_048_576;
++        if s.ranging != stream::Ranging::Query || s.size <= AT + 2 {
++            return true;
++        }
++        let url = format!("{}&range={AT}-{}", s.url, AT + 1);
++        let sent = self.http().get(&url).header("User-Agent", &s.user_agent).header("Accept-Encoding", "identity").timeout(std::time::Duration::from_secs(8)).send().await;
++        match sent {
++            Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN => {
++                log::warn!("the stream refuses ranges past the first blocks (403)");
++                false
++            }
++            _ => true,
++        }
++    }
++
++    fn po_refused(&self) {
++        *self.po_failed.lock().unwrap() = Some(std::time::Instant::now());
++        crate::potoken::forget();
++    }
++
++    /// For when the visionOS file URLs are cut off: the web player with a PO token, else
++    /// (not for downloads, which are saved as one file) the visionOS HLS segments.
++    async fn uncut_stream(&self, video_id: &str, best: bool) -> Option<(Source, ResolvedStream)> {
++        if self.po_failed.lock().unwrap().is_none_or(|at| at.elapsed() >= PO_REST) {
++            let format = if best { stream::Format::Aac } else { stream::Format::Opus };
++            match self.resolve_from(Source::WebPo, video_id, format, None).await {
++                Ok(s) if self.plays_past_first_blocks(&s).await => return Some((Source::WebPo, s)),
++                Ok(_) => log::warn!("{video_id}: PO token stream is cut off too"),
++                Err(e) => log::warn!("{video_id}: PO token route failed ({e:#})"),
++            }
++            self.po_refused();
++        }
++        if best {
++            return None;
++        }
++        match self.resolve_from(Source::VisionOsHls, video_id, stream::Format::Aac, None).await {
++            Ok(s) => Some((Source::VisionOsHls, s)),
++            Err(e) => {
++                log::warn!("{video_id}: HLS unavailable ({e:#})");
++                None
++            }
++        }
++    }
++
+     /// `format`: the container the caller needs (the visionOS player picks Opus or AAC
+     /// from it). The hi-res source re-resolves by searching for `track` again.
+     async fn resolve_from(&self, source: Source, video_id: &str, format: stream::Format, track: Option<&Track>) -> anyhow::Result<ResolvedStream> {
+@@ -1936,9 +2035,27 @@ impl Backend {
+             info: None,
+             ranging: stream::Ranging::Query,
+             data: None,
++            segments: None,
+         };
+         Ok(match source {
+             Source::VisionOs => plain(self.visionos_stream(video_id, format == stream::Format::Opus).await?, innertube::UA),
++            Source::VisionOsHls => {
++                let vd = self.api.visitor_data(false).await?;
++                let h = innertube::hls_audio(&self.http(), video_id, &vd).await?;
++                ResolvedStream { url: String::new(), segments: Some(h.segments), size: 0, duration_ms: h.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: h.loudness_db, format: stream::Format::Aac, info: None, ranging: stream::Ranging::Query, data: None }
++            }
++            Source::WebPo => {
++                let visitor = self.api.visitor_data(false).await?;
++                let (dir, v, id) = (self.data_dir().join("potoken"), visitor.clone(), video_id.to_owned());
++                let (player_token, media_token) = tokio::task::spawn_blocking(move || {
++                    anyhow::Ok((crate::potoken::mint(dir.clone(), &v)?, crate::potoken::mint(dir, &id)?))
++                })
++                .await??;
++                let opus = matches!(format, stream::Format::Opus);
++                let s = webmusic::audio_stream_po(&self.http(), &self.jsc, video_id, &visitor, &player_token, &media_token, opus).await?;
++                log::info!("web player with PO token: {video_id}");
++                plain(s, webmusic::UA)
++            }
+             Source::WebMusic => {
+                 if let Some(session) = self.api.account() {
+                     match session.audio_stream(&self.http(), &self.jsc, video_id).await {
+@@ -1959,7 +2076,7 @@ impl Backend {
+                 // Cookies Google replaced while yt-dlp used the session.
+                 self.api.keep(&session, s.replaced.iter().map(String::as_str));
+                 // yt-dlp's JSON doesn't carry YouTube's loudness figure.
+-                ResolvedStream { url: s.url, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, format: stream::Format::Aac, info: None, ranging: stream::Ranging::Query, data: None }
++                ResolvedStream { url: s.url, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, format: stream::Format::Aac, info: None, ranging: stream::Ranging::Query, data: None, segments: None }
+             }
+             Source::HiRes => {
+                 let track = track.ok_or_else(|| anyhow::anyhow!("no song to look up"))?;
+@@ -1989,6 +2106,7 @@ impl Backend {
+             info: Some(found.info),
+             ranging: stream::Ranging::Header,
+             data: found.data,
++            segments: None,
+         })
+     }
+ 
+@@ -2171,7 +2289,7 @@ impl Backend {
+             let shared = Shared::new(s.size, s.duration_ms, s.loudness_db, s.format.clone(), s.info.clone(), false);
+             self.rt.spawn(stream::download(
+                 self.http(),
+-                s.url,
++                stream::Media::File(s.url),
+                 s.user_agent,
+                 shared.clone(),
+                 Some(self.refresher(source, &video_id, s.format.clone(), Some(track.clone()))),
+@@ -2328,9 +2446,25 @@ fn reports_plays() -> bool {
+     std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_REPORT_PLAYS").is_some()
+ }
+ 
+-#[derive(Clone, Copy, Debug)]
++impl ResolvedStream {
++    fn media(&self) -> stream::Media {
++        match &self.segments {
++            Some(seg) => stream::Media::Segments(seg.iter().map(|x| x.1.clone()).collect()),
++            None => stream::Media::File(self.url.clone()),
++        }
++    }
++}
++
++/// How long the PO token route is left alone after it fails.
++const PO_REST: std::time::Duration = std::time::Duration::from_secs(5 * 60);
++
++#[derive(Clone, Copy, Debug, PartialEq)]
+ enum Source {
+     VisionOs,
++    /// The web player with PO tokens, where the visionOS file URLs are cut off.
++    WebPo,
++    /// The visionOS player's HLS segments, where its file URLs are cut off.
++    VisionOsHls,
+     WebMusic,
+     YtDlp,
+     /// The listener's own addon server (see `hires`).
+@@ -2338,6 +2472,8 @@ enum Source {
+ }
+ 
+ struct ResolvedStream {
++    /// HLS: each segment's start (s) and URL. `url` is empty and `size` 0 then.
++    segments: Option<Vec<(f64, String)>>,
+     url: String,
+     size: u64,
+     duration_ms: u64,
+diff --git a/src/bitperfect.rs b/src/bitperfect.rs
+index e8e40c0..240d725 100644
+--- a/src/bitperfect.rs
++++ b/src/bitperfect.rs
+@@ -464,7 +464,7 @@ fn seek(decoder: &mut TrackDecoder, at: Duration) -> bool {
+         TrackDecoder::Rodio(d) => rodio::Source::try_seek(d, at).is_ok(),
+         // The custom Opus and decoded-PCM sources have no seek; a lossless
+         // stream always takes the Rodio decoder above.
+-        TrackDecoder::Opus(_) | TrackDecoder::Pcm(_) => false,
++        TrackDecoder::Opus(_) | TrackDecoder::Pcm(_) | TrackDecoder::Hls(_) => false,
+     }
+ }
+ 
 diff --git a/src/downloads.rs b/src/downloads.rs
-index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f1620831f3bd9ee 100644
+index 7ad06c7..f5aff84 100644
 --- a/src/downloads.rs
 +++ b/src/downloads.rs
 @@ -31,6 +31,10 @@ struct Entry {
@@ -2679,8 +3182,345 @@ index 7ad06c7535a1a073c8523512a7dc2a1ccfbb820c..3f1dd2a62fdc4f5534beff321f162083
              let _ = std::fs::write(&st.file, json);
          }
      }
+diff --git a/src/hls.rs b/src/hls.rs
+new file mode 100644
+index 0000000..d476ce1
+--- /dev/null
++++ b/src/hls.rs
+@@ -0,0 +1,331 @@
++//! HLS audio: YouTube's itag 234, the AAC of itag 140 cut into ~7 s segments, each
++//! an ID3 tag (its start time) and then ADTS frames (Apple's "packed audio").
++//!
++//! The visionOS player's progressive URLs are refused past 1 MiB where YouTube asks
++//! that client for a PO token (an experiment some networks get, Oct 2026); its HLS
++//! segments aren't. The segments are the buffer's blocks (`stream::Shared::segmented`),
++//! and this reads their frames in order and decodes them with Symphonia's AAC decoder.
++
++use std::num::NonZero;
++use std::ops::Range;
++use std::sync::Arc;
++use std::time::Duration;
++
++use bytes::Bytes;
++use symphonia::core::audio::{Channels, SampleBuffer};
++use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters, Decoder, DecoderOptions};
++use symphonia::core::formats::Packet;
++use symphonia::default::codecs::AacDecoder;
++
++use crate::stream::StreamReader;
++
++/// AAC's sample rates, by ADTS index.
++const RATES: [u32; 13] = [96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000, 7_350];
++/// Samples per AAC frame, per channel.
++const FRAME: u64 = 1024;
++/// The ID3 frame owner that carries a segment's start (a 33-bit, 90 kHz MPEG timestamp).
++const TIMESTAMP_OWNER: &[u8] = b"com.apple.streaming.transportStreamTimestamp\0";
++
++/// One ADTS frame in a segment.
++#[derive(Debug, PartialEq)]
++struct Adts {
++    payload: Range<usize>,
++    rate: u32,
++    channels: u16,
++    /// Where the next frame starts.
++    next: usize,
++}
++
++/// The ADTS frame at `off` in `data`, if one starts there and fits.
++fn adts_at(data: &[u8], off: usize) -> Option<Adts> {
++    let h = data.get(off..off + 7)?;
++    // Sync word, then layer 0.
++    if h[0] != 0xFF || h[1] & 0xF6 != 0xF0 {
++        return None;
++    }
++    // Without CRC protection the header is 7 bytes, with it 9.
++    let header = if h[1] & 1 == 1 { 7 } else { 9 };
++    let rate = *RATES.get(((h[2] >> 2) & 0xF) as usize)?;
++    let channels = (((h[2] & 1) << 2) | (h[3] >> 6)) as u16;
++    let len = (((h[3] & 3) as usize) << 11) | ((h[4] as usize) << 3) | ((h[5] as usize) >> 5);
++    // One AAC frame per ADTS frame, as YouTube writes them.
++    if len < header || off + len > data.len() || h[6] & 3 != 0 {
++        return None;
++    }
++    Some(Adts { payload: off + header..off + len, rate, channels, next: off + len })
++}
++
++/// Where a segment's frames start (after its ID3 tag), and the start time the tag gives.
++fn id3(data: &[u8]) -> (usize, Option<f64>) {
++    if data.len() < 10 || &data[..3] != b"ID3" {
++        return (0, None);
++    }
++    let size = data[6..10].iter().fold(0usize, |n, &b| (n << 7) | (b & 0x7F) as usize);
++    let footer = if data[5] & 0x10 != 0 { 10 } else { 0 };
++    let end = (10 + size + footer).min(data.len());
++    let tag = &data[10..end];
++    let ts = tag.windows(TIMESTAMP_OWNER.len()).position(|w| w == TIMESTAMP_OWNER).and_then(|i| {
++        let b = tag.get(i + TIMESTAMP_OWNER.len()..i + TIMESTAMP_OWNER.len() + 8)?;
++        let pts = u64::from_be_bytes(b.try_into().ok()?) & ((1 << 33) - 1);
++        Some(pts as f64 / 90_000.0)
++    });
++    (end, ts)
++}
++
++fn channel_mask(n: u16) -> Channels {
++    match n {
++        1 => Channels::FRONT_LEFT,
++        _ => Channels::FRONT_LEFT | Channels::FRONT_RIGHT,
++    }
++}
++
++pub struct HlsSource {
++    reader: StreamReader,
++    /// Each segment's start (s), from the playlist.
++    starts: Arc<[f64]>,
++    /// The segment being read, its bytes, and where its next frame starts.
++    seg: usize,
++    data: Bytes,
++    off: usize,
++    /// The first segment's ID3 time: the others' are taken relative to it.
++    base: Option<f64>,
++    decoder: AacDecoder,
++    rate: u32,
++    channels: u16,
++    samples: Option<SampleBuffer<f32>>,
++    /// Decoded samples (interleaved) not handed out yet, from `pos`.
++    buf: Vec<f32>,
++    pos: usize,
++    /// Samples (interleaved) still to drop, up to a seek's target.
++    skip: usize,
++    duration: Option<Duration>,
++}
++
++impl HlsSource {
++    /// Reads the first segment for the stream's format, so it opens once that's here.
++    pub fn new(mut reader: StreamReader, starts: Arc<[f64]>, duration_ms: u64) -> anyhow::Result<Self> {
++        let data = reader.block_at(0)?;
++        let (off, base) = id3(&data);
++        let first = (off..data.len().min(off + 4096)).find_map(|o| adts_at(&data, o)).ok_or_else(|| anyhow::anyhow!("no AAC frames in the first HLS segment"))?;
++        let (rate, channels) = (first.rate, first.channels);
++        anyhow::ensure!(matches!(channels, 1 | 2), "{channels}-channel AAC isn't supported");
++        let mut params = CodecParameters::new();
++        params.for_codec(CODEC_TYPE_AAC).with_sample_rate(rate).with_channels(channel_mask(channels));
++        let decoder = AacDecoder::try_new(&params, &DecoderOptions::default())?;
++        Ok(Self {
++            reader,
++            starts,
++            seg: 0,
++            data,
++            off,
++            base,
++            decoder,
++            rate,
++            channels,
++            samples: None,
++            buf: Vec::new(),
++            pos: 0,
++            skip: 0,
++            duration: (duration_ms > 0).then(|| Duration::from_millis(duration_ms)),
++        })
++    }
++
++    /// Makes segment `k` the one being read, from its first frame; returns its start
++    /// time, or None when it won't arrive (the download failed or stopped).
++    fn load(&mut self, k: usize) -> Option<f64> {
++        if k != self.seg || self.data.is_empty() {
++            self.data = self.reader.block_at(k).ok()?;
++            self.seg = k;
++        }
++        let (off, ts) = id3(&self.data);
++        self.off = off;
++        Some(match (ts, self.base) {
++            (Some(t), Some(b)) => t - b,
++            _ => self.starts[k],
++        })
++    }
++
++    /// The next frame's payload, moving on to the next segment at the end of this one.
++    fn next_payload(&mut self) -> Option<Bytes> {
++        loop {
++            if let Some(f) = adts_at(&self.data, self.off) {
++                self.off = f.next;
++                return Some(self.data.slice(f.payload));
++            }
++            // A damaged frame: pick up at the next sync word, or go on to the next segment.
++            let resync = (self.off + 1..self.data.len().saturating_sub(1)).find(|&i| self.data[i] == 0xFF && self.data[i + 1] & 0xF6 == 0xF0);
++            match resync {
++                Some(i) if self.off < self.data.len() => self.off = i,
++                _ => {
++                    if self.seg + 1 >= self.starts.len() {
++                        return None;
++                    }
++                    self.load(self.seg + 1)?;
++                }
++            }
++        }
++    }
++
++    /// Decode the next frame into `buf`; false at the end (or when the download failed).
++    fn refill(&mut self) -> bool {
++        loop {
++            let Some(payload) = self.next_payload() else { return false };
++            let packet = Packet::new_from_slice(0, 0, FRAME, &payload);
++            match self.decoder.decode(&packet) {
++                Ok(decoded) => {
++                    let (spec, cap) = (*decoded.spec(), decoded.capacity() as u64);
++                    let sb = match &mut self.samples {
++                        Some(sb) if sb.capacity() >= cap as usize * spec.channels.count() => sb,
++                        slot => slot.insert(SampleBuffer::new(cap, spec)),
++                    };
++                    sb.copy_interleaved_ref(decoded);
++                    self.buf.clear();
++                    self.buf.extend_from_slice(sb.samples());
++                    let drop = self.skip.min(self.buf.len());
++                    self.skip -= drop;
++                    self.pos = drop;
++                    if self.pos < self.buf.len() {
++                        return true;
++                    }
++                }
++                // A damaged frame: skip it rather than end the song.
++                Err(e) => log::debug!("hls aac: {e}"),
++            }
++        }
++    }
++}
++
++impl Iterator for HlsSource {
++    type Item = f32;
++
++    fn next(&mut self) -> Option<f32> {
++        if self.pos >= self.buf.len() && !self.refill() {
++            return None;
++        }
++        self.pos += 1;
++        Some(self.buf[self.pos - 1])
++    }
++}
++
++impl rodio::Source for HlsSource {
++    /// A span per decoded frame, as `OpusSource` does (see there for why it ends).
++    fn current_span_len(&self) -> Option<usize> {
++        Some((self.buf.len() - self.pos).max(self.channels as usize))
++    }
++    fn channels(&self) -> rodio::ChannelCount {
++        NonZero::new(self.channels).unwrap_or(NonZero::<u16>::MIN)
++    }
++    fn sample_rate(&self) -> rodio::SampleRate {
++        NonZero::new(self.rate).unwrap_or(NonZero::<u32>::MIN)
++    }
++    fn total_duration(&self) -> Option<Duration> {
++        self.duration
++    }
++    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
++        let t = pos.as_secs_f64();
++        let failed = || rodio::source::SeekError::Other(Arc::new(std::io::Error::other("the download stopped")));
++        let mut k = self.starts.partition_point(|&s| s <= t).saturating_sub(1);
++        let mut start = self.load(k).ok_or_else(failed)?;
++        // The playlist's times are rounded: the segment may really start just after `t`.
++        if start > t && k > 0 {
++            k -= 1;
++            start = self.load(k).ok_or_else(failed)?;
++        }
++        // Each frame decodes on its own (only the overlap with the one before is lost,
++        // 23 ms of a segment's start): decode from the segment's start, drop up to `t`.
++        self.decoder.reset();
++        self.buf.clear();
++        self.pos = 0;
++        self.skip = ((t - start).max(0.0) * self.rate as f64) as usize * self.channels as usize;
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// An ADTS frame of `payload` bytes: AAC-LC, 44.1 kHz stereo, no CRC.
++    fn frame(payload: usize) -> Vec<u8> {
++        let len = payload + 7;
++        let mut f = vec![0xFF, 0xF1, (1 << 6) | (4 << 2), (2 << 6) | ((len >> 11) & 3) as u8, ((len >> 3) & 0xFF) as u8, (((len & 7) << 5) as u8) | 0x1F, 0xFC];
++        f.resize(len, 0x21);
++        f
++    }
++
++    fn id3_tag(pts: u64) -> Vec<u8> {
++        let mut body = b"PRIV".to_vec();
++        let content = [TIMESTAMP_OWNER, &pts.to_be_bytes()].concat();
++        body.extend_from_slice(&(content.len() as u32).to_be_bytes());
++        body.extend_from_slice(&[0, 0]);
++        body.extend_from_slice(&content);
++        let n = body.len();
++        let mut tag = vec![b'I', b'D', b'3', 4, 0, 0, (n >> 21) as u8 & 0x7F, (n >> 14) as u8 & 0x7F, (n >> 7) as u8 & 0x7F, n as u8 & 0x7F];
++        tag.extend_from_slice(&body);
++        tag
++    }
++
++    #[test]
++    fn segment_header_and_frames_are_read() {
++        let tag = id3_tag(632_032);
++        let mut seg = tag.clone();
++        seg.extend(frame(100));
++        seg.extend(frame(50));
++        let (off, ts) = id3(&seg);
++        assert_eq!(off, tag.len());
++        assert!((ts.unwrap() - 7.022_577).abs() < 1e-3, "{ts:?}");
++        let a = adts_at(&seg, off).unwrap();
++        assert_eq!((a.rate, a.channels, a.payload.len()), (44_100, 2, 100));
++        let b = adts_at(&seg, a.next).unwrap();
++        assert_eq!(b.payload.len(), 50);
++        assert_eq!(b.next, seg.len());
++        assert!(adts_at(&seg, b.next).is_none());
++    }
++
++    #[test]
++    fn a_cut_off_frame_is_not_a_frame() {
++        let f = frame(100);
++        assert!(adts_at(&f[..f.len() - 1], 0).is_none());
++        assert!(adts_at(&[0xFF, 0xF1, 0, 0], 0).is_none());
++    }
++
++    #[test]
++    fn untagged_segments_start_at_their_first_byte() {
++        assert_eq!(id3(&frame(10)), (0, None));
++    }
++
++    /// Signed out: plays a song's HLS audio end to end, and seeks in it.
++    /// `cargo test --release -- --ignored hls_stream_live --nocapture`
++    #[tokio::test]
++    #[ignore]
++    async fn hls_stream_live() {
++        use rodio::Source;
++        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-hls-test"));
++        let vd = api.visitor_data(false).await.unwrap();
++        let http = reqwest::Client::new();
++        let s = crate::innertube::hls_audio(&http, "4RzTAS6njw4", &vd).await.unwrap();
++        let (starts, urls): (Vec<f64>, Vec<String>) = s.segments.into_iter().unzip();
++        let shared = crate::stream::Shared::segmented(starts, s.duration_ms, s.loudness_db, false);
++        let t = std::time::Instant::now();
++        crate::stream::download(http, crate::stream::Media::Segments(urls), crate::innertube::UA.to_owned(), shared.clone(), None, crate::stream::Ranging::Query).await;
++        assert!(shared.error().is_none(), "{:?}", shared.error());
++        println!("downloaded in {:?}", t.elapsed());
++        let mut d = crate::stream::decoder(shared.clone(), true).unwrap();
++        let (ch, rate) = (d.channels().get() as usize, d.sample_rate().get() as usize);
++        let (mut n, mut sq) = (0usize, 0f64);
++        for x in d.by_ref() {
++            n += 1;
++            sq += (x as f64).powi(2);
++        }
++        let secs = n as f64 / (ch * rate) as f64;
++        println!("{ch} ch, {rate} Hz, {secs:.2} s decoded of {} ms, rms {:.3}", s.duration_ms, (sq / n as f64).sqrt());
++        assert!((secs - s.duration_ms as f64 / 1000.0).abs() < 0.2, "decoded {secs} s");
++        assert!((sq / n as f64).sqrt() > 0.01, "silence");
++        // A seek lands where it says: as much is left as the song has after it.
++        let mut d = crate::stream::decoder(shared, true).unwrap();
++        d.try_seek(Duration::from_secs(100)).unwrap();
++        let left = d.count() as f64 / (ch * rate) as f64;
++        println!("after a seek to 100 s: {left:.2} s left");
++        assert!((left - (s.duration_ms as f64 / 1000.0 - 100.0)).abs() < 0.1, "{left} s left");
++    }
++}
 diff --git a/src/i18n.rs b/src/i18n.rs
-index 5e79370eaaf7660b80d07f8bdefa14b308372fce..101ab1beec14dd664294e1db4f6b689074e87e3d 100644
+index 5e79370..101ab1b 100644
 --- a/src/i18n.rs
 +++ b/src/i18n.rs
 @@ -214,6 +214,10 @@ const TABLE: &[(&str, &str)] = &[
@@ -2704,7 +3544,7 @@ index 5e79370eaaf7660b80d07f8bdefa14b308372fce..101ab1beec14dd664294e1db4f6b6890
      ("Change", "Ubah"),
      ("Close", "Tutup"),
 diff --git a/src/images.rs b/src/images.rs
-index 0ed4bb77f95a09cdd0ee3ade00b788dd1536d87f..f200489d2db030543759d99eb0869b61cc80b21b 100644
+index 0ed4bb7..f200489 100644
 --- a/src/images.rs
 +++ b/src/images.rs
 @@ -30,6 +30,11 @@ fn is_http(uri: &str) -> bool {
@@ -2756,8 +3596,104 @@ index 0ed4bb77f95a09cdd0ee3ade00b788dd1536d87f..f200489d2db030543759d99eb0869b61
              return Err(LoadError::NotSupported);
          }
          {
+diff --git a/src/innertube.rs b/src/innertube.rs
+index bcb7bcd..c893396 100644
+--- a/src/innertube.rs
++++ b/src/innertube.rs
+@@ -4,6 +4,8 @@
+ //! signature deobfuscation nor a PO token, and googlevideo serves every byte range for
+ //! them; the web clients' streams need a PO token or get cut off after 1 MiB, so this
+ //! is the path for everyone except signed-in Premium accounts (see `webmusic.rs`).
++//! Some networks get a YouTube experiment that cuts this client's file URLs off at
++//! 1 MiB too (Nov 2026); its HLS segments still play there (`hls_audio`, `hls.rs`).
+ //! Mirrors yt-dlp's `visionos` client definition; update together if YouTube changes it.
+ 
+ use serde_json::{Value, json};
+@@ -89,6 +91,60 @@ pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data:
+         .ok_or_else(|| anyhow::anyhow!("no audio stream in visionOS player response"))
+ }
+ 
++/// The AAC stream as HLS segments: what plays where YouTube cuts the visionOS player's
++/// progressive URLs off at 1 MiB without a PO token (see `hls.rs`).
++pub struct HlsStream {
++    /// Each segment's start (s) and URL.
++    pub segments: Vec<(f64, String)>,
++    pub duration_ms: u64,
++    pub loudness_db: Option<f32>,
++}
++
++/// HLS audio: itag 234, the AAC-LC of itag 140. (233, HE-AAC, needs SBR, which
++/// Symphonia's decoder doesn't do.)
++pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<HlsStream> {
++    let resp = player(http, video_id, visitor_data).await?;
++    let master_url = resp["streamingData"]["hlsManifestUrl"].as_str().ok_or_else(|| anyhow::anyhow!("no HLS manifest in visionOS player response"))?;
++    let get = |url: String| async move {
++        let r = http.get(url).header("User-Agent", UA).timeout(std::time::Duration::from_secs(8)).send().await?.error_for_status()?;
++        anyhow::Ok(r.text().await?)
++    };
++    let master = get(master_url.to_owned()).await?;
++    let media_url = hls_audio_playlist(&master, "234").ok_or_else(|| anyhow::anyhow!("no AAC audio (234) in the HLS manifest"))?;
++    let (segments, listed) = hls_segments(&get(media_url).await?);
++    anyhow::ensure!(!segments.is_empty(), "empty HLS audio playlist");
++    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
++    let aac = formats.iter().find(|f| f["itag"] == 140);
++    let duration_ms = aac.and_then(|f| f["approxDurationMs"].as_str()?.parse().ok()).unwrap_or((listed * 1000.0) as u64);
++    log::info!("visionOS: {video_id} HLS itag 234 ({} segments)", segments.len());
++    Ok(HlsStream { segments, duration_ms, loudness_db: loudness(&resp, aac.unwrap_or(&Value::Null)) })
++}
++
++/// The URI of an HLS master playlist's audio rendition in `group`.
++fn hls_audio_playlist(master: &str, group: &str) -> Option<String> {
++    let group = format!("GROUP-ID=\"{group}\"");
++    master.lines().filter(|l| l.starts_with("#EXT-X-MEDIA:") && l.contains("TYPE=AUDIO") && l.contains(&group)).find_map(|l| {
++        let uri = &l[l.find("URI=\"")? + 5..];
++        Some(uri[..uri.find('"')?].to_owned())
++    })
++}
++
++/// A media playlist's segments, each one's start (s, the `#EXTINF` durations before it)
++/// and URL, and their length in all.
++fn hls_segments(media: &str) -> (Vec<(f64, String)>, f64) {
++    let (mut out, mut at, mut dur) = (Vec::new(), 0.0, 0.0);
++    for line in media.lines().map(str::trim) {
++        if let Some(d) = line.strip_prefix("#EXTINF:") {
++            dur = d.split(',').next().and_then(|d| d.trim().parse().ok()).unwrap_or(0.0);
++        } else if !line.is_empty() && !line.starts_with('#') {
++            out.push((at, line.to_owned()));
++            at += dur;
++            dur = 0.0;
++        }
++    }
++    (out, at)
++}
++
+ /// Whether YouTube's own description says AI made the video: the watch page carries a
+ /// "Made with AI" block for it, which a clean title and artist never repeat.
+ pub async fn made_with_ai(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<bool> {
+@@ -500,3 +556,21 @@ mod format_probe {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod hls_tests {
++    use super::*;
++
++    #[test]
++    fn hls_audio_rendition_and_segments() {
++        let master = "#EXTM3U\n\
++            #EXT-X-MEDIA:URI=\"https://m/itag/233/index.m3u8\",TYPE=AUDIO,GROUP-ID=\"233\",NAME=\"Default\"\n\
++            #EXT-X-MEDIA:URI=\"https://m/itag/234/index.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Default\",DEFAULT=YES\n\
++            #EXT-X-STREAM-INF:BANDWIDTH=149344,CODECS=\"avc1.4D400C,mp4a.40.2\",AUDIO=\"234\"\n\
++            https://m/video.m3u8\n";
++        assert_eq!(hls_audio_playlist(master, "234").as_deref(), Some("https://m/itag/234/index.m3u8"));
++        assert_eq!(hls_audio_playlist(master, "140"), None);
++        let media = "#EXTM3U\n#EXT-X-TARGETDURATION:7\n#EXTINF:7.0,\nhttps://s/0\n#EXTINF:7.0,\nhttps://s/1\n#EXTINF:5.04,\nhttps://s/2\n#EXT-X-ENDLIST\n";
++        assert_eq!(hls_segments(media), (vec![(0.0, "https://s/0".to_owned()), (7.0, "https://s/1".to_owned()), (14.0, "https://s/2".to_owned())], 19.04));
++    }
++}
 diff --git a/src/localpl.rs b/src/localpl.rs
-index 2af95ce652f5c32505891715c782eb674e394841..7623b570240da512c3359572b37a23815b51fbb8 100644
+index 2af95ce..2c095c0 100644
 --- a/src/localpl.rs
 +++ b/src/localpl.rs
 @@ -20,6 +20,25 @@ pub struct LocalPlaylist {
@@ -2971,7 +3907,7 @@ index 2af95ce652f5c32505891715c782eb674e394841..7623b570240da512c3359572b37a2381
  pub fn remove_track(id: &str, index: usize) {
      let mut s = store();
 diff --git a/src/main.rs b/src/main.rs
-index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf1aa9bebc 100644
+index aaa0537..cbcef92 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,5 +1,11 @@
@@ -2987,7 +3923,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
  mod appicon;
  mod apple;
  mod album_logo;
-@@ -21,6 +27,7 @@ mod bestpart;
+@@ -21,10 +27,15 @@ mod bestpart;
  mod bidi;
  mod cache;
  mod deeplink;
@@ -2995,7 +3931,15 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
  mod discord;
  mod dash;
  mod downloads;
-@@ -32,8 +39,10 @@ mod innertube;
+ mod hires;
++mod hls;
++#[cfg(target_os = "android")]
++#[path = "android/potoken.rs"]
++mod potoken;
+ mod images;
+ mod island;
+ mod jam;
+@@ -32,8 +43,10 @@ mod innertube;
  mod jsc;
  mod lastfm;
  mod localpl;
@@ -3006,7 +3950,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
  mod media;
  mod model;
  mod motion;
-@@ -48,7 +57,9 @@ mod sysvol;
+@@ -48,7 +61,9 @@ mod sysvol;
  mod theme;
  mod transfer;
  mod translate;
@@ -3016,7 +3960,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
  mod turnstile;
  mod ui;
  mod update;
-@@ -68,7 +79,41 @@ use crossbeam_channel::unbounded;
+@@ -68,7 +83,41 @@ use crossbeam_channel::unbounded;
  pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
  pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
  
@@ -3058,7 +4002,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
      // Child-process modes for the webview windows (see login.rs / turnstile.rs).
      let mut args = std::env::args_os().skip(1);
      if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-@@ -112,7 +157,11 @@ fn main() -> eframe::Result {
+@@ -112,7 +161,11 @@ fn main() -> eframe::Result {
      if let Some(link) = link {
          deeplink::push(link);
      }
@@ -3070,7 +4014,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
      guard_settings(&data_dir());
      backup::apply_pending(&data_dir());
      // Before the window exists, so its first size already follows the choice.
-@@ -136,8 +185,13 @@ fn main() -> eframe::Result {
+@@ -136,8 +189,13 @@ fn main() -> eframe::Result {
          viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
      }
      let renderer = renderer::init(&data_dir());
@@ -3084,7 +4028,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
          #[cfg(target_os = "linux")]
          event_loop_builder: if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
              && std::env::var_os("BITCHORD_NATIVE_WAYLAND").is_none()
-@@ -221,6 +275,8 @@ fn main() -> eframe::Result {
+@@ -221,6 +279,8 @@ fn main() -> eframe::Result {
  
          let (audio_tx, audio_rx) = unbounded();
          let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
@@ -3093,7 +4037,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
  
          let data_dir = data_dir();
          let (resp_tx, resp_rx) = unbounded();
-@@ -280,7 +336,13 @@ fn main() -> eframe::Result {
+@@ -280,7 +340,13 @@ fn main() -> eframe::Result {
      let run = eframe::run_native(
          "Seven",
          options,
@@ -3108,7 +4052,7 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
      );
      #[cfg(target_os = "linux")]
      {
-@@ -452,12 +514,22 @@ fn data_dir() -> std::path::PathBuf {
+@@ -452,12 +518,22 @@ fn data_dir() -> std::path::PathBuf {
      if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
          return d.into();
      }
@@ -3131,8 +4075,30 @@ index aaa053760033e00a880673a7a25e9d9b8200fb64..2ea54d55130ba3c0a21d14837b854ecf
  }
  
  /// The folder name under the user's app data (the folder is called "Seven Music").
+diff --git a/src/opus.rs b/src/opus.rs
+index 3f04e0c..7996600 100644
+--- a/src/opus.rs
++++ b/src/opus.rs
+@@ -215,7 +215,7 @@ mod tests {
+         let http = reqwest::Client::new();
+         let s = crate::innertube::audio_stream(&http, "zuO2fClon98", &vd, true).await.unwrap();
+         let shared = crate::stream::Shared::new(s.size, s.duration_ms, s.loudness_db, crate::stream::Format::from_opus(s.opus), None, false);
+-        crate::stream::download(http.clone(), s.url, crate::innertube::UA.to_owned(), shared.clone(), None, crate::stream::Ranging::Query).await;
++        crate::stream::download(http.clone(), crate::stream::Media::File(s.url), crate::innertube::UA.to_owned(), shared.clone(), None, crate::stream::Ranging::Query).await;
+         let opus = crate::stream::decoder(shared, true).unwrap();
+         assert_eq!(opus.sample_rate().get(), 48_000);
+         let (tx, rx) = rodio::queue::queue(false);
+@@ -242,7 +242,7 @@ mod tests {
+                 let s = crate::innertube::audio_stream(&http, id, &vd, opus).await.unwrap();
+                 assert_eq!(s.opus, opus);
+                 let shared = crate::stream::Shared::new(s.size, s.duration_ms, s.loudness_db, crate::stream::Format::from_opus(s.opus), None, false);
+-                crate::stream::download(http.clone(), s.url, crate::innertube::UA.to_owned(), shared.clone(), None, crate::stream::Ranging::Query).await;
++                crate::stream::download(http.clone(), crate::stream::Media::File(s.url), crate::innertube::UA.to_owned(), shared.clone(), None, crate::stream::Ranging::Query).await;
+                 assert!(shared.error().is_none(), "{:?}", shared.error());
+                 let mut d = crate::stream::decoder(shared.clone(), true).unwrap();
+                 let (ch, rate) = (d.channels().get() as usize, d.sample_rate().get() as usize);
 diff --git a/src/proxy.rs b/src/proxy.rs
-index 93427e6c600b3e1892755717260c9b8241878c4b..b9139284eeb0b22eb6d0e468975d894b2e9668d7 100644
+index 93427e6..b913928 100644
 --- a/src/proxy.rs
 +++ b/src/proxy.rs
 @@ -284,6 +284,7 @@ async fn relay_one(client: &mut TcpStream) -> anyhow::Result<()> {
@@ -3144,7 +4110,7 @@ index 93427e6c600b3e1892755717260c9b8241878c4b..b9139284eeb0b22eb6d0e468975d894b
      #[cfg(windows)]
      {
 diff --git a/src/stream.rs b/src/stream.rs
-index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3087ee9b7 100644
+index 5d00114..b66caef 100644
 --- a/src/stream.rs
 +++ b/src/stream.rs
 @@ -24,6 +24,12 @@ const RETRIES: u32 = 6;
@@ -3160,7 +4126,35 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
  /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
  /// a freshly resolved URL for the same video resumes the download.
  const MAX_REFRESHES: u32 = 6;
-@@ -87,6 +93,8 @@ struct Inner {
+@@ -38,8 +44,16 @@ const WINDOWED_FROM: u64 = 40 * 1024 * 1024;
+ const AHEAD: usize = 40;
+ const BEHIND: usize = 8;
+ 
+-/// Resolves a fresh stream URL for the same video.
+-pub type Refresh = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>> + Send + Sync>;
++/// What a download fetches.
++pub enum Media {
++    /// One file, in `BLOCK`-sized ranges.
++    File(String),
++    /// An HLS playlist's segments, one block each.
++    Segments(Vec<String>),
++}
++
++/// Resolves fresh URLs for the same video and format.
++pub type Refresh = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<Media>> + Send>> + Send + Sync>;
+ 
+ /// The container and codec a stream carries.
+ #[derive(Clone, Debug, PartialEq)]
+@@ -74,6 +88,8 @@ struct Inner {
+     /// Block a reader most recently needed; workers prioritize from here.
+     want: usize,
+     error: Option<String>,
++    /// The download stopped on HTTP 403s that fresh URLs didn't get past.
++    refused: bool,
+     readers: usize,
+     /// Set once a reader existed and all were dropped.
+     cancelled: bool,
+@@ -87,6 +103,8 @@ struct Inner {
      /// once each was, even if a windowed file has dropped some since.
      ever: Vec<bool>,
      fetched: usize,
@@ -3169,15 +4163,73 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
  }
  
  impl Inner {
-@@ -141,6 +149,7 @@ impl Shared {
-                 windowed: total > WINDOWED_FROM,
+@@ -114,6 +132,8 @@ pub struct Shared {
+     pub tempo: Arc<std::sync::OnceLock<Option<f32>>>,
+     /// The container and codec this buffer holds.
+     pub format: Format,
++    /// HLS: each segment's start (s). Its blocks are the segments.
++    pub segments: Option<Arc<[f64]>>,
+     /// What the player can say about this stream, when its source reported it (addons).
+     pub info: Option<crate::hires::Info>,
+     /// Flips to true once the download task has stopped (complete, failed or cancelled).
+@@ -126,7 +146,18 @@ impl Shared {
+     /// A buffer for `total` bytes. `head_only` (a prefetch) fetches just the start until
+     /// a reader opens it.
+     pub fn new(total: u64, duration_ms: u64, loudness_db: Option<f32>, format: Format, info: Option<crate::hires::Info>, head_only: bool) -> Arc<Self> {
+-        let n = total.div_ceil(BLOCK) as usize;
++        Self::build(total.div_ceil(BLOCK) as usize, total, total > WINDOWED_FROM, duration_ms, loudness_db, format, info, None, head_only)
++    }
++
++    /// A buffer for an HLS stream's segments, starting at `starts` (s).
++    pub fn segmented(starts: Vec<f64>, duration_ms: u64, loudness_db: Option<f32>, head_only: bool) -> Arc<Self> {
++        // About as many segments (~7 s) as a windowed file has blocks.
++        let windowed = starts.len() as u64 > WINDOWED_FROM / BLOCK;
++        Self::build(starts.len(), 0, windowed, duration_ms, loudness_db, Format::Aac, None, Some(starts.into()), head_only)
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn build(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, format: Format, info: Option<crate::hires::Info>, segments: Option<Arc<[f64]>>, head_only: bool) -> Arc<Self> {
+         let limit = if head_only { HEAD_BLOCKS.min(n) } else { n };
+         Arc::new(Self {
+             inner: Mutex::new(Inner {
+@@ -134,13 +165,15 @@ impl Shared {
+                 in_flight: vec![false; n],
+                 want: 0,
+                 error: None,
++                refused: false,
+                 readers: 0,
+                 cancelled: false,
+                 limit,
+                 wants: Vec::new(),
+-                windowed: total > WINDOWED_FROM,
++                windowed,
                  ever: vec![false; n],
                  fetched: 0,
 +                progress: std::time::Instant::now(),
              }),
              ready: Condvar::new(),
              total,
-@@ -232,6 +241,7 @@ impl Shared {
+@@ -148,6 +181,7 @@ impl Shared {
+             loudness_db,
+             tempo: Arc::new(std::sync::OnceLock::new()),
+             format,
++            segments,
+             info,
+             done: tokio::sync::watch::Sender::new(false),
+             changed: tokio::sync::Notify::new(),
+@@ -199,6 +233,11 @@ impl Shared {
+         self.inner.lock().unwrap().error.clone()
+     }
+ 
++    /// The download failed on HTTP 403s that fresh URLs didn't get past.
++    pub fn refused(&self) -> bool {
++        self.inner.lock().unwrap().refused
++    }
++
+     /// Stop downloading (e.g. a prefetch that was superseded).
+     pub fn cancel(&self) {
+         self.inner.lock().unwrap().cancelled = true;
+@@ -232,6 +271,7 @@ impl Shared {
          let mut inner = self.inner.lock().unwrap();
          inner.blocks[idx] = Some(data);
          inner.in_flight[idx] = false;
@@ -3185,7 +4237,7 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
          if !std::mem::replace(&mut inner.ever[idx], true) {
              inner.fetched += 1;
              if inner.fetched == inner.blocks.len() {
-@@ -248,6 +258,13 @@ impl Shared {
+@@ -248,6 +288,13 @@ impl Shared {
          self.ready.notify_all();
      }
  
@@ -3199,21 +4251,126 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
      fn fail(&self, err: String) {
          log::error!("download failed: {err}");
          FAIL_FROM.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
-@@ -275,7 +292,12 @@ impl UrlSlot {
+@@ -261,10 +308,12 @@ impl Shared {
+     }
+ }
+ 
+-/// The current URL plus how many times it has been replaced.
++/// The current URLs plus how many times they have been replaced.
+ struct UrlSlot {
+-    url: tokio::sync::Mutex<(String, u32)>,
++    url: tokio::sync::Mutex<(Media, u32)>,
+     refresh: Option<Refresh>,
++    /// Segments the buffer has: fresh ones must be the same.
++    segments: Option<usize>,
+ }
+ 
+ impl UrlSlot {
+@@ -275,10 +324,24 @@ impl UrlSlot {
              return true; // another worker already refreshed it
          }
          let Some(refresh) = self.refresh.as_ref().filter(|_| slot.1 < MAX_REFRESHES) else { return false };
 -        match refresh().await {
+-            Ok(url) => {
 +        // Held while it runs, so every worker waits on it: it must end.
 +        let fresh = match tokio::time::timeout(Duration::from_secs(25), refresh()).await {
 +            Ok(r) => r,
 +            Err(_) => Err(anyhow::anyhow!("no answer in 25 s")),
 +        };
 +        match fresh {
-             Ok(url) => {
++            // The buffer is laid out for the stream it started with.
++            Ok(Media::Segments(urls)) if Some(urls.len()) != self.segments => {
++                log::warn!("stream URL refresh: {} segments for a buffer of {:?}", urls.len(), self.segments);
++                false
++            }
++            Ok(Media::File(_)) if self.segments.is_some() => {
++                log::warn!("stream URL refresh: a file for a segmented buffer");
++                false
++            }
++            Ok(media) => {
                  log::info!("stream URL refreshed after 403");
-                 *slot = (url, slot.1 + 1);
-@@ -360,7 +382,14 @@ pub async fn download(http: reqwest::Client, url: String, ua: String, shared: Ar
+-                *slot = (url, slot.1 + 1);
++                *slot = (media, slot.1 + 1);
+                 true
+             }
+             Err(e) => {
+@@ -291,14 +354,18 @@ impl UrlSlot {
+ 
+ /// Download into `shared` with parallel range requests; returns when complete,
+ /// failed, or every reader was dropped.
+-pub async fn download(http: reqwest::Client, url: String, ua: String, shared: Arc<Shared>, refresh: Option<Refresh>, ranging: Ranging) {
++pub async fn download(http: reqwest::Client, media: Media, ua: String, shared: Arc<Shared>, refresh: Option<Refresh>, ranging: Ranging) {
+     // Addon servers may ignore ranges and answer 200 with the whole file: then one
+     // sequential download fills the buffer, rather than every worker pulling the file.
+-    if ranging == Ranging::Header && !ranges_supported(&http, &url, &ua).await {
+-        download_whole(&http, &url, &ua, &shared).await;
++    if ranging == Ranging::Header
++        && let Media::File(url) = &media
++        && !ranges_supported(&http, url, &ua).await
++    {
++        download_whole(&http, url, &ua, &shared).await;
+         return;
+     }
+-    let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((url, 0)), refresh });
++    let segments = shared.segments.as_ref().map(|s| s.len());
++    let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((media, 0)), refresh, segments });
+     let mut set = tokio::task::JoinSet::new();
+     for _ in 0..WORKERS {
+         let (http, ua, shared, slot) = (http.clone(), ua.clone(), shared.clone(), slot.clone());
+@@ -316,10 +383,17 @@ pub async fn download(http: reqwest::Client, url: String, ua: String, shared: Ar
+                     }
+                     Claim::Done => break,
+                 };
+-                let (a, b) = shared.range(idx);
++                let (a, b) = if segments.is_none() { shared.range(idx) } else { (0, 0) };
++                let what = if segments.is_some() { format!("segment {idx}") } else { format!("range {a}-{b}") };
+                 let mut attempt = 0;
+                 loop {
+-                    let (url, version) = slot.url.lock().await.clone();
++                    let (url, segment, version) = {
++                        let slot = slot.url.lock().await;
++                        match &slot.0 {
++                            Media::File(url) => (url.clone(), false, slot.1),
++                            Media::Segments(urls) => (urls[idx].clone(), true, slot.1),
++                        }
++                    };
+                     // A refreshed URL is tied to the address that resolved it, which is the
+                     // current shared client's (a proxy may have switched exits since).
+                     let client = if version > 0 { crate::proxy::http() } else { http.clone() };
+@@ -327,7 +401,8 @@ pub async fn download(http: reqwest::Client, url: String, ua: String, shared: Ar
+                         Err(anyhow::anyhow!("simulated network failure"))
+                     } else {
+                         match ranging {
+-                            Ranging::Query => fetch(&client, &format!("{url}&range={a}-{b}"), &ua, b - a + 1).await,
++                            _ if segment => fetch(&client, &url, &ua, None).await,
++                            Ranging::Query => fetch(&client, &format!("{url}&range={a}-{b}"), &ua, Some(b - a + 1)).await,
+                             Ranging::Header => fetch_range(&client, &url, &ua, a, b, shared.total).await,
+                         }
+                     };
+@@ -343,16 +418,19 @@ pub async fn download(http: reqwest::Client, url: String, ua: String, shared: Ar
+                             if is_forbidden(&e) {
+                                 // A URL that 403s partway through is refreshed and tried
+                                 // again with a longer wait each time, rather than given up.
+-                                log::warn!("range {a}-{b}: HTTP 403 Forbidden; retrying with backoff ({delay_ms} ms, attempt {attempt}/{RETRIES})");
++                                log::warn!("{what}: HTTP 403 Forbidden; retrying with backoff ({delay_ms} ms, attempt {attempt}/{RETRIES})");
+                                 tokio::time::sleep(Duration::from_millis(delay_ms.max(800))).await;
+                                 let _ = slot.renew(version).await;
+                             } else {
+-                                log::warn!("range {a}-{b}: {e:#} (retry {attempt}/{RETRIES})");
++                                log::warn!("{what}: {e:#} (retry {attempt}/{RETRIES})");
+                                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                             }
+                         }
+                         Err(e) => {
+-                            shared.fail(format!("range {a}-{b}: {e:#}"));
++                            if is_forbidden(&e) {
++                                shared.inner.lock().unwrap().refused = true;
++                            }
++                            shared.fail(format!("{what}: {e:#}"));
+                             return;
+                         }
+                     }
+@@ -360,7 +438,14 @@ pub async fn download(http: reqwest::Client, url: String, ua: String, shared: Ar
              }
          });
      }
@@ -3229,7 +4386,33 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
      shared.done.send_replace(true);
  }
  
-@@ -499,6 +528,8 @@ impl StreamReader {
+@@ -380,7 +465,8 @@ pub fn init_dev_hooks() {
+     }
+ }
+ 
+-async fn fetch(http: &reqwest::Client, url: &str, ua: &str, expect: u64) -> anyhow::Result<Bytes> {
++/// `expect`: the exact length a range must come back with (a segment's isn't known).
++async fn fetch(http: &reqwest::Client, url: &str, ua: &str, expect: Option<u64>) -> anyhow::Result<Bytes> {
+     let stalled = || anyhow::anyhow!("no data for {} s", STALL.as_secs());
+     // Errors leave the URL out: it carries the client's IP address and signatures (logs).
+     let mut resp = tokio::time::timeout(STALL, http.get(url).header("User-Agent", ua).send())
+@@ -388,11 +474,13 @@ async fn fetch(http: &reqwest::Client, url: &str, ua: &str, expect: u64) -> anyh
+         .map_err(|_| stalled())?
+         .and_then(reqwest::Response::error_for_status)
+         .map_err(reqwest::Error::without_url)?;
+-    let mut buf = bytes::BytesMut::with_capacity(expect as usize);
++    let mut buf = bytes::BytesMut::with_capacity(expect.or(resp.content_length()).unwrap_or(0) as usize);
+     while let Some(chunk) = tokio::time::timeout(STALL, resp.chunk()).await.map_err(|_| stalled())?.map_err(reqwest::Error::without_url)? {
+         buf.extend_from_slice(&chunk);
+     }
+-    anyhow::ensure!(buf.len() as u64 == expect, "short read: {} of {expect} bytes", buf.len());
++    if let Some(expect) = expect {
++        anyhow::ensure!(buf.len() as u64 == expect, "short read: {} of {expect} bytes", buf.len());
++    }
+     Ok(buf.freeze())
+ }
+ 
+@@ -499,6 +587,8 @@ impl StreamReader {
              inner.readers += 1;
              inner.limit = inner.blocks.len();
              inner.wants.push((id, 0));
@@ -3238,7 +4421,23 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
          }
          shared.changed.notify_waiters();
          Self { shared, pos: 0, id, block: 0 }
-@@ -535,6 +566,7 @@ impl Read for StreamReader {
+@@ -518,12 +608,9 @@ impl Drop for StreamReader {
+     }
+ }
+ 
+-impl Read for StreamReader {
+-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+-        if out.is_empty() || self.pos >= self.shared.total {
+-            return Ok(0);
+-        }
+-        let idx = (self.pos / BLOCK) as usize;
++impl StreamReader {
++    /// Block `idx`, once it's here; an error if the download failed or stopped first.
++    pub fn block_at(&mut self, idx: usize) -> io::Result<Bytes> {
+         let mut inner = self.shared.inner.lock().unwrap();
+         inner.want = idx;
+         if idx != self.block {
+@@ -535,6 +622,7 @@ impl Read for StreamReader {
                  self.shared.changed.notify_waiters();
              }
          }
@@ -3246,7 +4445,7 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
          while inner.blocks[idx].is_none() {
              if let Some(e) = &inner.error {
                  return Err(io::Error::other(e.clone()));
-@@ -542,7 +574,17 @@ impl Read for StreamReader {
+@@ -542,9 +630,29 @@ impl Read for StreamReader {
              if inner.cancelled {
                  return Err(io::Error::other("download cancelled"));
              }
@@ -3263,10 +4462,106 @@ index 5d001145c197410d9d31935aa4b78f5743db5d21..de3845ce92f609ce0fad122e57f55da3
 +                return Err(io::Error::new(io::ErrorKind::TimedOut, "the stream stalled"));
 +            }
          }
-         let block = inner.blocks[idx].as_ref().unwrap();
+-        let block = inner.blocks[idx].as_ref().unwrap();
++        Ok(inner.blocks[idx].clone().unwrap())
++    }
++}
++
++impl Read for StreamReader {
++    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
++        if out.is_empty() || self.pos >= self.shared.total {
++            return Ok(0);
++        }
++        let idx = (self.pos / BLOCK) as usize;
++        let block = self.block_at(idx)?;
          let off = (self.pos - idx as u64 * BLOCK) as usize;
+         let n = out.len().min(block.len() - off);
+         out[..n].copy_from_slice(&block[off..off + n]);
+@@ -574,6 +682,10 @@ impl Seek for StreamReader {
+ /// download). Opus ones are always seekable: WebM's index is at the start. Raw PCM
+ /// (decoded in-process, e.g. Dolby Atmos) plays straight from the buffer.
+ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecoder> {
++    if let Some(starts) = shared.segments.clone() {
++        let duration_ms = shared.duration_ms;
++        return Ok(TrackDecoder::Hls(Box::new(crate::hls::HlsSource::new(StreamReader::new(shared), starts, duration_ms)?)));
++    }
+     let size = shared.total;
+     match shared.format {
+         Format::Opus => {
+@@ -658,6 +770,8 @@ fn codec_label(codec: &str) -> String {
+ /// A song's decoder: Opus (our own), in-process PCM (decoded Atmos), or a file
+ /// rodio decodes (AAC/MP4 included).
+ pub enum TrackDecoder {
++    /// AAC from HLS segments.
++    Hls(Box<crate::hls::HlsSource>),
+     Rodio(rodio::Decoder<StreamReader>),
+     /// Boxed: its decoder state is about 11 KB.
+     Opus(Box<crate::opus::OpusSource>),
+@@ -672,6 +786,7 @@ impl Iterator for TrackDecoder {
+             Self::Rodio(d) => d.next(),
+             Self::Opus(d) => d.next(),
+             Self::Pcm(d) => d.next(),
++            Self::Hls(d) => d.next(),
+         }
+     }
+ }
+@@ -682,6 +797,7 @@ impl rodio::Source for TrackDecoder {
+             Self::Rodio(d) => d.current_span_len(),
+             Self::Opus(d) => d.current_span_len(),
+             Self::Pcm(d) => d.current_span_len(),
++            Self::Hls(d) => d.current_span_len(),
+         }
+     }
+     fn channels(&self) -> rodio::ChannelCount {
+@@ -689,6 +805,7 @@ impl rodio::Source for TrackDecoder {
+             Self::Rodio(d) => d.channels(),
+             Self::Opus(d) => d.channels(),
+             Self::Pcm(d) => d.channels(),
++            Self::Hls(d) => d.channels(),
+         }
+     }
+     fn sample_rate(&self) -> rodio::SampleRate {
+@@ -696,6 +813,7 @@ impl rodio::Source for TrackDecoder {
+             Self::Rodio(d) => d.sample_rate(),
+             Self::Opus(d) => d.sample_rate(),
+             Self::Pcm(d) => d.sample_rate(),
++            Self::Hls(d) => d.sample_rate(),
+         }
+     }
+     fn total_duration(&self) -> Option<Duration> {
+@@ -703,6 +821,7 @@ impl rodio::Source for TrackDecoder {
+             Self::Rodio(d) => d.total_duration(),
+             Self::Opus(d) => d.total_duration(),
+             Self::Pcm(d) => d.total_duration(),
++            Self::Hls(d) => d.total_duration(),
+         }
+     }
+     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+@@ -710,6 +829,7 @@ impl rodio::Source for TrackDecoder {
+             Self::Rodio(d) => d.try_seek(pos),
+             Self::Opus(d) => d.try_seek(pos),
+             Self::Pcm(d) => d.try_seek(pos),
++            Self::Hls(d) => d.try_seek(pos),
+         }
+     }
+ }
+diff --git a/src/theme.rs b/src/theme.rs
+index afa9ee0..4991966 100644
+--- a/src/theme.rs
++++ b/src/theme.rs
+@@ -107,9 +107,9 @@ pub fn text_dim() -> Color32 {
+ /// Light, dark, or whichever the system uses (Settings › Appearance › Mode).
+ #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+ pub enum Appearance {
+-    #[default]
+     System,
+     Light,
++    #[default]
+     Dark,
+ }
+ 
 diff --git a/src/ui/account.rs b/src/ui/account.rs
-index 06f154940d56f57f8f678032ead941b3592d4e6d..785d4a21679eae8545eb0ecae6d54103e6daa498 100644
+index 06f1549..785d4a2 100644
 --- a/src/ui/account.rs
 +++ b/src/ui/account.rs
 @@ -11,7 +11,7 @@ impl App {
@@ -3279,7 +4574,7 @@ index 06f154940d56f57f8f678032ead941b3592d4e6d..785d4a21679eae8545eb0ecae6d54103
                  *slot.lock().unwrap() = Some(files);
                  ctx.request_repaint();
 diff --git a/src/ui/actions.rs b/src/ui/actions.rs
-index c18526c3e100385bc7c5c13fb50f03501c7d7a16..7c6c649ab675b099ee5a542d827ca32f0355f6e8 100644
+index c18526c..d312259 100644
 --- a/src/ui/actions.rs
 +++ b/src/ui/actions.rs
 @@ -10,6 +10,50 @@ use super::queue::QueueFill;
@@ -3483,7 +4778,7 @@ index c18526c3e100385bc7c5c13fb50f03501c7d7a16..7c6c649ab675b099ee5a542d827ca32f
                  if let Some(c) = self.current_collection().filter(|c| !c.is_album) {
                      self.dialog = Some(Dialog::EditPlaylist {
 diff --git a/src/ui/dialogs.rs b/src/ui/dialogs.rs
-index d6de19a9d064b6d378e81a308e37e9bc55df5ca8..e0ef37ea9ec24ce21486993cbd97cd958499d7fd 100644
+index d6de19a..e0ef37e 100644
 --- a/src/ui/dialogs.rs
 +++ b/src/ui/dialogs.rs
 @@ -57,13 +57,36 @@ impl App {
@@ -3542,7 +4837,7 @@ index d6de19a9d064b6d378e81a308e37e9bc55df5ca8..e0ef37ea9ec24ce21486993cbd97cd95
                          }
                          done |= cancel;
 diff --git a/src/ui/fx.rs b/src/ui/fx.rs
-index e69784087423b58c0b3bffc3f9309d02af8b5d5f..6f7132bab60eecafca17f5f5fafbe5367ab9e648 100644
+index e697840..6f7132b 100644
 --- a/src/ui/fx.rs
 +++ b/src/ui/fx.rs
 @@ -410,7 +410,7 @@ fn photo_path(dir: &std::path::Path) -> std::path::PathBuf {
@@ -3695,7 +4990,7 @@ index e69784087423b58c0b3bffc3f9309d02af8b5d5f..6f7132bab60eecafca17f5f5fafbe536
      }
  }
 diff --git a/src/ui/hero.rs b/src/ui/hero.rs
-index 36582a079edd60771ee7c9e3d7b4094665b02c3e..f42c61b076dd630fff54822b8ddefa06df925fd1 100644
+index 36582a0..f42c61b 100644
 --- a/src/ui/hero.rs
 +++ b/src/ui/hero.rs
 @@ -517,10 +517,18 @@ pub fn show(app: &mut App, ui: &mut Ui, now: f64) {
@@ -4060,7 +5355,7 @@ index 36582a079edd60771ee7c9e3d7b4094665b02c3e..f42c61b076dd630fff54822b8ddefa06
              cu.painter().circle_filled(pos2(rect.right() - 46.0, rect.center().y), 3.5, accent);
          }
 diff --git a/src/ui/integrations.rs b/src/ui/integrations.rs
-index 18a43beaf15d12355f2994fce9242368e83421b9..4caf82bfe0a554564dfc1d0be224f8a4d5fd9e63 100644
+index 18a43be..4caf82b 100644
 --- a/src/ui/integrations.rs
 +++ b/src/ui/integrations.rs
 @@ -386,7 +386,11 @@ impl App {
@@ -4077,7 +5372,7 @@ index 18a43beaf15d12355f2994fce9242368e83421b9..4caf82bfe0a554564dfc1d0be224f8a4
                  let _ = std::fs::remove_dir_all(&dir);
                  std::fs::create_dir_all(&dir)?;
 diff --git a/src/ui/karaoke.rs b/src/ui/karaoke.rs
-index 887696d06ee43f9677820e89cf5234fb70035e29..915883e288d14385137908f8953e4c0249de54c8 100644
+index 887696d..915883e 100644
 --- a/src/ui/karaoke.rs
 +++ b/src/ui/karaoke.rs
 @@ -1161,7 +1161,28 @@ impl View {
@@ -4122,7 +5417,7 @@ index 887696d06ee43f9677820e89cf5234fb70035e29..915883e288d14385137908f8953e4c02
                  if resp.clicked() && f.lyrics.sync != Sync::None {
                      seek = Some(f.lyrics.lines[li].start as f64 / 1000.0);
 diff --git a/src/ui/lyrics_share.rs b/src/ui/lyrics_share.rs
-index 480a592896b5a7631a2c67b833f2a2cb6d5a7980..667d05096203bc7f4d17824efbf58fca48e78e48 100644
+index 480a592..667d050 100644
 --- a/src/ui/lyrics_share.rs
 +++ b/src/ui/lyrics_share.rs
 @@ -347,12 +347,13 @@ impl LyricsShare {
@@ -4145,7 +5440,7 @@ index 480a592896b5a7631a2c67b833f2a2cb6d5a7980..667d05096203bc7f4d17824efbf58fca
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4da74af3c 100644
+index 82ee8f5..adc6e04 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -4195,7 +5490,19 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
      /// First launch ever (nothing saved yet): the defaults only a new install gets are set once.
      fresh: bool,
      /// Watches the connection (started on the first frame) and holds the offline notice's state.
-@@ -1504,11 +1520,8 @@ impl App {
+@@ -1339,7 +1355,10 @@ impl App {
+     ) -> Self {
+         let get = |k: &str| storage.and_then(|s| s.get_string(k));
+         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
+-        theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_else(|| "Inter".to_owned()));
++        // SF Pro Display is the default. Inter was the one before it, so a saved "Inter" moves
++        // over once ("font_sfpro"). An empty one is the removed "Theme's font" choice.
++        let saved = get("font").filter(|f| !f.is_empty() && (get("font_sfpro").is_some() || f != "Inter"));
++        theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or(saved).unwrap_or_else(|| "SF Pro Display".to_owned()));
+         let app_icon = crate::appicon::load(backend.data_dir());
+         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
+         // Isolated dev profiles must not rewrite the user's Start menu shortcut.
+@@ -1504,11 +1523,8 @@ impl App {
              help_open: false,
              // First launch of a newer version than last time: show what changed.
              // YTM_WHATS_NEW=1 shows the card for this version regardless.
@@ -4209,7 +5516,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
              restart_for_update: false,
              proxy_saved: crate::proxy::active().clone(),
              proxy_mode: crate::proxy::active().clone(),
-@@ -1604,6 +1617,7 @@ impl App {
+@@ -1604,6 +1620,7 @@ impl App {
              idle_open: get("idle_open").and_then(|v| v.parse().ok()).filter(|v| IDLE_OPEN_CHOICES.iter().any(|(s, _)| s == v)).unwrap_or(60),
              np_gradient: get("np_gradient").is_none_or(|v| v == "1"),
              hero_blur: get("hero_blur").is_some_and(|v| v == "1"),
@@ -4217,7 +5524,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
              fresh: get("anim_bg").is_none(),
              net: None,
              swipe_nav: get("swipe_nav").is_some_and(|v| v == "1"),
-@@ -1697,8 +1711,9 @@ impl App {
+@@ -1697,8 +1714,9 @@ impl App {
              lyrics_extras: None,
              lyrics_share: None,
              extras_asked: None,
@@ -4229,7 +5536,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
              lyric_prefs: lyric_prefs::Prefs::load(&get),
              lyric_view: Default::default(),
              sidebar_lyric_view: Default::default(),
-@@ -1826,6 +1841,33 @@ impl App {
+@@ -1826,6 +1844,33 @@ impl App {
          self.page_loaded();
      }
  
@@ -4263,7 +5570,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
      fn nav_back(&mut self) {
          if self.np_open {
              self.np_open = false;
-@@ -2306,7 +2348,14 @@ impl App {
+@@ -2306,7 +2351,14 @@ impl App {
      /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
      /// edge on, and a little more for its shadow.
      fn bar_height(&self) -> f32 {
@@ -4279,7 +5586,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2437,20 @@ impl App {
+@@ -2388,8 +2440,20 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -4300,7 +5607,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2622,12 @@ impl eframe::App for App {
+@@ -2561,8 +2625,12 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -4313,7 +5620,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2637,7 @@ impl eframe::App for App {
+@@ -2572,7 +2640,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -4322,7 +5629,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2666,9 @@ impl eframe::App for App {
+@@ -2601,6 +2669,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -4332,7 +5639,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2682,9 @@ impl eframe::App for App {
+@@ -2614,7 +2685,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -4343,7 +5650,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2696,7 @@ impl eframe::App for App {
+@@ -2626,7 +2699,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -4352,7 +5659,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2707,7 @@ impl eframe::App for App {
+@@ -2637,7 +2710,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -4361,7 +5668,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2726,13 @@ impl eframe::App for App {
+@@ -2656,6 +2729,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -4375,7 +5682,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2757,15 @@ impl eframe::App for App {
+@@ -2680,13 +2760,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -4395,7 +5702,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2776,7 @@ impl eframe::App for App {
+@@ -2697,6 +2779,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -4403,7 +5710,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2791,14 @@ impl eframe::App for App {
+@@ -2711,7 +2794,14 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -4419,7 +5726,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2851,20 @@ impl eframe::App for App {
+@@ -2764,6 +2854,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -4440,7 +5747,15 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
-@@ -2940,6 +3041,7 @@ impl eframe::App for App {
+@@ -2912,6 +3016,7 @@ impl eframe::App for App {
+         }
+         if dev_var("YTM_FONT").is_none() {
+             storage.set_string("font", theme::font_choice());
++            storage.set_string("font_sfpro", "1".to_owned());
+         }
+         storage.set_string("anim_bg", b(self.anim_bg));
+         storage.set_string("smooth_fps", b(self.smooth_fps));
+@@ -2940,6 +3045,7 @@ impl eframe::App for App {
          storage.set_string("idle_open", self.idle_open.to_string());
          storage.set_string("np_gradient", b(self.np_gradient));
          storage.set_string("hero_blur", b(self.hero_blur));
@@ -4449,7 +5764,7 @@ index 82ee8f55194001e63ed28962ceb9bf92683a2317..8bb4339f01d0891cda051916c1e022a4
          storage.set_string("auto_updates", b(self.auto_updates));
          storage.set_string("swipe_invert", b(self.swipe_invert));
 diff --git a/src/ui/nowplaying.rs b/src/ui/nowplaying.rs
-index a21bc7bbcc49bb66b7b44292f8d21b53736cbf7b..271a05142afb8cf15b314ca6258deb5715f2f0d7 100644
+index a21bc7b..271a051 100644
 --- a/src/ui/nowplaying.rs
 +++ b/src/ui/nowplaying.rs
 @@ -52,12 +52,46 @@ pub(super) fn lyrics_shown(app: &App, ctx: &egui::Context) -> bool {
@@ -4797,7 +6112,7 @@ index a21bc7bbcc49bb66b7b44292f8d21b53736cbf7b..271a05142afb8cf15b314ca6258deb57
      let playing = if app.mix_hold().is_some() { app.audio.status.outgoing_playing() } else { app.playing() };
 diff --git a/src/ui/nowplaying/phone.rs b/src/ui/nowplaying/phone.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..304b391df30b5dc2dbf151172ec25a9f2b77b9bc
+index 0000000..304b391
 --- /dev/null
 +++ b/src/ui/nowplaying/phone.rs
 @@ -0,0 +1,535 @@
@@ -5337,7 +6652,7 @@ index 0000000000000000000000000000000000000000..304b391df30b5dc2dbf151172ec25a9f
 +    }
 +}
 diff --git a/src/ui/offline.rs b/src/ui/offline.rs
-index dbf5f4e63a7dc89b6ca7ae0dc53f74feb727322c..ff625e0837ce546284e119994a1ec238bdb4a57f 100644
+index dbf5f4e..ff625e0 100644
 --- a/src/ui/offline.rs
 +++ b/src/ui/offline.rs
 @@ -13,7 +13,7 @@
@@ -5568,7 +6883,7 @@ index dbf5f4e63a7dc89b6ca7ae0dc53f74feb727322c..ff625e0837ce546284e119994a1ec238
  }
  
 diff --git a/src/ui/onboarding.rs b/src/ui/onboarding.rs
-index 3592a62cefc5733b83d4a9433a6be51b73dfe3d1..fe9fd7b4b86e4d7c8d9103992c10c83818e0962c 100644
+index 3592a62..fe9fd7b 100644
 --- a/src/ui/onboarding.rs
 +++ b/src/ui/onboarding.rs
 @@ -42,7 +42,7 @@ const PAD: f32 = 32.0;
@@ -5637,7 +6952,7 @@ index 3592a62cefc5733b83d4a9433a6be51b73dfe3d1..fe9fd7b4b86e4d7c8d9103992c10c838
      if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
          done = true;
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..44b2a9198e45b48ba2d67a2d533308c6b5b46813 100644
+index dc7250f..914016e 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -7306,7 +8621,24 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..44b2a9198e45b48ba2d67a2d533308c6
                  save = pill(ui, if saved { "Saved" } else { "Save" }, None, !saved).clicked() && !saved;
                  ui.add_space(8.0);
                  ui.label(RichText::new("A password in the address is kept in Windows Credential Manager.").font(theme::regular(12.5)).color(theme::text_dim()));
-@@ -5197,7 +5806,6 @@ fn section_icon(title: &str) -> Option<char> {
+@@ -4976,7 +5585,7 @@ pub(super) fn paint_app_icon(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
+ /// Returns the new choice ("" for the theme's).
+ fn font_picker(ui: &mut Ui) -> Option<String> {
+     let current = theme::font_choice();
+-    let btn = dropdown_button(ui, if current.is_empty() { "Theme's font" } else { &current }, 220.0, "Font");
++    let btn = dropdown_button(ui, &current, 220.0, "Font");
+     let just_opened = btn.clicked();
+     let mut picked = None;
+     egui::Popup::menu(&btn).show_rim(|ui| {
+@@ -4995,7 +5604,6 @@ fn font_picker(ui: &mut Ui) -> Option<String> {
+                     ui.close();
+                 }
+             };
+-            row(ui, "Theme's font", "");
+             for name in theme::BUNDLED_FONTS {
+                 row(ui, name, name);
+             }
+@@ -5197,7 +5805,6 @@ fn section_icon(title: &str) -> Option<char> {
          "Dynamic island" => icon::MUSIC,
          "Player appearance" => icon::DISC_3,
          "Window" => icon::MAXIMIZE_2,
@@ -7314,7 +8646,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..44b2a9198e45b48ba2d67a2d533308c6
          "Storage" => icon::FOLDER_OPEN,
          "Diagnostics" => icon::HISTORY,
          "Discord" | "Last.fm" => icon::LINK,
-@@ -5226,26 +5834,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +5833,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -7377,7 +8709,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..44b2a9198e45b48ba2d67a2d533308c6
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +5893,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +5892,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -7392,7 +8724,7 @@ index dc7250ff48e7ee3c5caa5a1ee1a69d089a8ce107..44b2a9198e45b48ba2d67a2d533308c6
      let (rect, resp) = ui.allocate_exact_size(vec2(w, (text_h + 26.0).max(58.0)), Sense::click());
      let resp = named(resp, title).on_hover_cursor(egui::CursorIcon::PointingHand);
 diff --git a/src/ui/playback.rs b/src/ui/playback.rs
-index 4c2a776ad698d106f2b5e4e10fbb75cf6b40d714..c6435abe32abaa31d6fe5c3c330cf075a767798a 100644
+index 4c2a776..c6435ab 100644
 --- a/src/ui/playback.rs
 +++ b/src/ui/playback.rs
 @@ -358,7 +358,8 @@ impl App {
@@ -7406,7 +8738,7 @@ index 4c2a776ad698d106f2b5e4e10fbb75cf6b40d714..c6435abe32abaa31d6fe5c3c330cf075
          m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
          if !by_url && let Some(url) = art {
 diff --git a/src/ui/recap.rs b/src/ui/recap.rs
-index dd5e346b105029cea13affba5ad83de6eb415096..0fa7bdd8131d72c85627db77bb936adca081d797 100644
+index dd5e346..0fa7bdd 100644
 --- a/src/ui/recap.rs
 +++ b/src/ui/recap.rs
 @@ -80,14 +80,18 @@ pub fn banner(app: &mut App, ui: &mut Ui) {
@@ -7454,7 +8786,7 @@ index dd5e346b105029cea13affba5ad83de6eb415096..0fa7bdd8131d72c85627db77bb936adc
      });
  }
 diff --git a/src/ui/responses.rs b/src/ui/responses.rs
-index 74a85d6b02e031120df0f63b7f209d5c3dd61535..639588af15f7fceea0e9d60168b2c06ea2ff04d5 100644
+index 74a85d6..639588a 100644
 --- a/src/ui/responses.rs
 +++ b/src/ui/responses.rs
 @@ -4,7 +4,7 @@ use std::collections::HashSet;
@@ -7554,7 +8886,7 @@ index 74a85d6b02e031120df0f63b7f209d5c3dd61535..639588af15f7fceea0e9d60168b2c06e
              Resp::Uploaded { done, failed } => {
                  let songs = |n: usize| if n == 1 { "1 song".to_owned() } else { format!("{n} songs") };
 diff --git a/src/ui/shell.rs b/src/ui/shell.rs
-index 3b3cac70e59092c399bd7983da6ea20795bc0903..ffd8d009ca86c57e3c3cf211e00736ffe8fb7782 100644
+index 3b3cac7..ffd8d00 100644
 --- a/src/ui/shell.rs
 +++ b/src/ui/shell.rs
 @@ -15,6 +15,25 @@ pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
@@ -7863,7 +9195,7 @@ index 3b3cac70e59092c399bd7983da6ea20795bc0903..ffd8d009ca86c57e3c3cf211e00736ff
      // Frames only while it fades in or out; in between it just waits.
      if (0.25..4.1).contains(&age) {
 diff --git a/src/ui/tabbar.rs b/src/ui/tabbar.rs
-index 0af8bdc8eede61c0b9176dcc64a93fbbabc695f6..ad5c29e23f3ccbd7c2eb58c8a4f35e58daf32484 100644
+index 0af8bdc..ad5c29e 100644
 --- a/src/ui/tabbar.rs
 +++ b/src/ui/tabbar.rs
 @@ -25,8 +25,8 @@ use crate::theme;
@@ -8567,7 +9899,7 @@ index 0af8bdc8eede61c0b9176dcc64a93fbbabc695f6..ad5c29e23f3ccbd7c2eb58c8a4f35e58
          carry = None;
      }
 diff --git a/src/ui/transfer.rs b/src/ui/transfer.rs
-index 06177c3320070baa12af21c59934cbe62b2a8853..1f55e633aee79aaaeb06048a0bced1e10b7533b5 100644
+index 06177c3..1f55e63 100644
 --- a/src/ui/transfer.rs
 +++ b/src/ui/transfer.rs
 @@ -106,7 +106,15 @@ fn small_caps(ui: &mut Ui, text: &str) {
@@ -9138,7 +10470,7 @@ index 06177c3320070baa12af21c59934cbe62b2a8853..1f55e633aee79aaaeb06048a0bced1e1
          spotify_account_row(app, ui, &account, false);
          super::pages::divider(ui);
 diff --git a/src/ui/widgets.rs b/src/ui/widgets.rs
-index ff86531486c439c7bef2dc772f08302b8d45aee4..281412fb5a3ef0d0315e27859ea0b4ea38a16332 100644
+index ff86531..281412f 100644
 --- a/src/ui/widgets.rs
 +++ b/src/ui/widgets.rs
 @@ -226,17 +226,46 @@ pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill
@@ -9743,3 +11075,90 @@ index ff86531486c439c7bef2dc772f08302b8d45aee4..281412fb5a3ef0d0315e27859ea0b4ea
      let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
          ui.set_min_width(content_width);
          add(ui)
+diff --git a/src/webmusic.rs b/src/webmusic.rs
+index e131286..a9733dd 100644
+--- a/src/webmusic.rs
++++ b/src/webmusic.rs
+@@ -333,7 +333,7 @@ impl Session {
+             "racyCheckOk": true,
+         });
+         let resp = self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), body).await?;
+-        decode_stream(&resp, video_id, solver, &player).await
++        decode_stream(&resp, video_id, solver, &player, false).await
+     }
+ }
+ 
+@@ -364,22 +364,60 @@ pub async fn audio_stream_anon(http: &reqwest::Client, solver: &Solver, video_id
+         .error_for_status()?
+         .json()
+         .await?;
+-    decode_stream(&resp, video_id, solver, &player).await
++    decode_stream(&resp, video_id, solver, &player, false).await
++}
++
++/// The anonymous web player with PO tokens (see `potoken.rs`): `player_token` is bound to
++/// `visitor` and goes with the request, `media_token` is bound to the video and goes on
++/// the stream's address. Without them YouTube stops the stream after its first MiB.
++pub async fn audio_stream_po(http: &reqwest::Client, solver: &Solver, video_id: &str, visitor: &str, player_token: &str, media_token: &str, opus: bool) -> anyhow::Result<Stream> {
++    let player = solver.player(http).await?;
++    let body = json!({
++        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": "en", "gl": "US", "visitorData": visitor}},
++        "videoId": video_id,
++        "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": player.sts}},
++        "serviceIntegrityDimensions": {"poToken": player_token},
++        "contentCheckOk": true,
++        "racyCheckOk": true,
++    });
++    let resp: Value = http
++        .post("https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
++        .header("User-Agent", UA)
++        .header("X-YouTube-Client-Name", "67")
++        .header("X-YouTube-Client-Version", VERSION)
++        .header("X-Goog-Visitor-Id", visitor)
++        .header("Origin", "https://music.youtube.com")
++        .header("X-Origin", "https://music.youtube.com")
++        .header("Cookie", "SOCS=CAISAiAD")
++        .timeout(std::time::Duration::from_secs(12))
++        .json(&body)
++        .send()
++        .await?
++        .error_for_status()?
++        .json()
++        .await?;
++    let mut stream = decode_stream(&resp, video_id, solver, &player, opus).await?;
++    let mut url = Url::parse(&stream.url)?;
++    url.query_pairs_mut().append_pair("pot", media_token);
++    stream.url = url.into();
++    Ok(stream)
+ }
+ 
+ /// The stream inside a WEB_REMIX player answer: its AAC format, address and the challenge
+ /// work that address needs. Signed-in and anonymous asks read the same shape.
+-async fn decode_stream(resp: &Value, video_id: &str, solver: &Solver, player: &crate::jsc::Player) -> anyhow::Result<Stream> {
++async fn decode_stream(resp: &Value, video_id: &str, solver: &Solver, player: &crate::jsc::Player, opus: bool) -> anyhow::Result<Stream> {
+     let status = &resp["playabilityStatus"];
+     if status["status"] != "OK" {
+         anyhow::bail!("{}: {}", status["status"].as_str().unwrap_or("UNPLAYABLE"), status["reason"].as_str().unwrap_or("no reason given"));
+     }
+     // 141 is Premium's 256 kbps AAC-LC; 140 is the usual 128 kbps.
+     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+-    let f = [141, 140, 139]
++    // 251 is Opus, as the visionOS player serves it.
++    let itags: &[u64] = if opus { &[251] } else { &[141, 140, 139] };
++    let f = itags
+         .iter()
+         .find_map(|itag| formats.iter().find(|f| f["itag"] == *itag))
+-        .ok_or_else(|| anyhow::anyhow!("no AAC stream in web player response"))?;
++        .ok_or_else(|| anyhow::anyhow!("no usable audio stream in web player response"))?;
+     log::info!("web music: {video_id} itag {} ({} kbps)", f["itag"], f["bitrate"].as_u64().unwrap_or(0) / 1000);
+     let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
+     let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
+@@ -408,7 +446,7 @@ async fn decode_stream(resp: &Value, video_id: &str, solver: &Solver, player: &c
+         pairs.push((sp, sig));
+     }
+     url.query_pairs_mut().clear().extend_pairs(pairs);
+-    Ok(Stream { url: url.into(), size, duration_ms, loudness_db, opus: false })
++    Ok(Stream { url: url.into(), size, duration_ms, loudness_db, opus })
+ }
+ 
+ #[cfg(test)]
