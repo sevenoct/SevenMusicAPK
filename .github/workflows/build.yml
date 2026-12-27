@@ -315,10 +315,11 @@ jobs:
           # The newest APK in the folder (an old one can be left behind by the build cache).
           cp "$(ls -t src/target/debug/apk/*.apk | head -n 1)" SevenMusic.apk
 
-      - uses: actions/upload-artifact@v4
+      # The APK itself, not a zip around it. The download is named after the file.
+      - uses: actions/upload-artifact@v7
         with:
-          name: Seven-Music-android
           path: SevenMusic.apk
+          archive: false
 
       - uses: actions/upload-artifact@v4
         if: always()
