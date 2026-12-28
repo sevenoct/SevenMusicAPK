@@ -803,3 +803,5 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - [x] cargo check aarch64-linux-android lolos. APK, workflow, dan pemasangan BELUM dites. Uji: rilis v2.1.0, pasang manual, lalu rilis v2.1.1 dan update dari aplikasi.
 - Kunci tanda tangan tetap seven-debug.keystore (ikut di android.patch): kalau repo publik, pertimbangkan kunci baru di GitHub Secrets.
 - [x] Kartu What's new ("See all notes") disesuaikan untuk potrait: lebar mengikuti layar, di tengah, di atas tab bar. cargo check lolos, belum dites di HP.
+- [x] 28 Des: kembali dari grup Settings tidak lagi menampilkan satu frame daftar di posisi atas (pergantian grup ditunda ke awal frame berikutnya, pages.rs). cargo check lolos, belum dites di HP.
+- [x] 28 Des: APK update terhapus sendiri setelah update berhasil (salinan di Downloads dan folder updates), dicek saat aplikasi dibuka dengan versi berbeda (src/android/apk.rs, penanda update-handed). Tidak berlaku untuk APK yang diunduh manual. cargo check lolos, belum dites.
