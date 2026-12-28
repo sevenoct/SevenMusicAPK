@@ -805,3 +805,4 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - [x] Kartu What's new ("See all notes") disesuaikan untuk potrait: lebar mengikuti layar, di tengah, di atas tab bar. cargo check lolos, belum dites di HP.
 - [x] 28 Des: kembali dari grup Settings tidak lagi menampilkan satu frame daftar di posisi atas (pergantian grup ditunda ke awal frame berikutnya, pages.rs). cargo check lolos, belum dites di HP.
 - [x] 28 Des: APK update terhapus sendiri setelah update berhasil (salinan di Downloads dan folder updates), dicek saat aplikasi dibuka dengan versi berbeda (src/android/apk.rs, penanda update-handed). Tidak berlaku untuk APK yang diunduh manual. cargo check lolos, belum dites.
+- [x] 28 Des: halaman Downloaded menampilkan progres tiap lagu yang sedang diunduh (sampul, judul, bar, persen). downloads::Active, Shared::percent, downloading_rows. cargo check lolos, belum dites di HP.
