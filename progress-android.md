@@ -806,3 +806,6 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - [x] 28 Des: kembali dari grup Settings tidak lagi menampilkan satu frame daftar di posisi atas (pergantian grup ditunda ke awal frame berikutnya, pages.rs). cargo check lolos, belum dites di HP.
 - [x] 28 Des: APK update terhapus sendiri setelah update berhasil (salinan di Downloads dan folder updates), dicek saat aplikasi dibuka dengan versi berbeda (src/android/apk.rs, penanda update-handed). Tidak berlaku untuk APK yang diunduh manual. cargo check lolos, belum dites.
 - [x] 28 Des: halaman Downloaded menampilkan progres tiap lagu yang sedang diunduh (sampul, judul, bar, persen). downloads::Active, Shared::percent, downloading_rows. cargo check lolos, belum dites di HP.
+- [x] 28 Des: perbaikan riwayat ketikan Search yang tidak pernah tercatat (search_synced sudah diisi page_loaded); sekarang dicatat di page_loaded dan saat saran dipilih. cargo check lolos, belum dites.
+- [x] 31 Des: bahasa Spanyol (src/i18n_es.rs, 3 tile di onboarding) dan "Animated player background" (pengganti Power saver, default on HANYA untuk install baru; yang update tetap pilihan tersimpan). cargo check Android lolos, belum dites di HP.
+- Belum dibawa dari PC (atas pilihan user): tema di onboarding, opsi 15 detik, riwayat di bawah search bar.

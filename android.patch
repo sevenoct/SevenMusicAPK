@@ -3734,13 +3734,90 @@ index 0000000..d476ce1
 +    }
 +}
 diff --git a/src/i18n.rs b/src/i18n.rs
-index 5e79370..c7d344c 100644
+index 5e79370..30cb1d8 100644
 --- a/src/i18n.rs
 +++ b/src/i18n.rs
-@@ -51,6 +51,16 @@ pub fn t(text: &str) -> &str {
+@@ -1,56 +1,75 @@
+ //! The app's language. UI text stays English in the code; the drawing helpers pass it
+-//! through `t`, which swaps in Indonesian. Text without an entry stays English.
++//! through `t`, which swaps in Indonesian or Spanish. Text without an entry stays English.
+ 
+ use std::collections::HashMap;
+ use std::sync::OnceLock;
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicU8, Ordering};
+ 
+ /// The languages offered: the saved key and the name shown. The index is `App::language`.
+-pub const CHOICES: [(&str, &str); 2] = [("en", "English"), ("id", "Indonesia")];
++pub const CHOICES: [(&str, &str); 3] = [("en", "English"), ("id", "Indonesia"), ("es", "Español")];
+ 
+-static INDONESIAN: AtomicBool = AtomicBool::new(false);
++static CURRENT: AtomicU8 = AtomicU8::new(0);
+ 
+ pub fn set(choice: u8) {
+-    INDONESIAN.store(choice == 1, Ordering::Relaxed);
++    CURRENT.store(choice, Ordering::Relaxed);
+ }
+ 
+ /// The saved choice, or the computer's own language until one has been made.
+ pub fn initial(saved: Option<&str>) -> u8 {
+-    CHOICES.iter().position(|(k, _)| Some(*k) == saved).map_or_else(|| u8::from(system_is_indonesian()), |i| i as u8)
++    CHOICES.iter().position(|(k, _)| Some(*k) == saved).map_or_else(system_choice, |i| i as u8)
+ }
+ 
+ /// Read once: Windows applies a new display language only after signing in again.
+-fn system_is_indonesian() -> bool {
+-    static SYSTEM: OnceLock<bool> = OnceLock::new();
++fn system_choice() -> u8 {
++    static SYSTEM: OnceLock<u8> = OnceLock::new();
+     *SYSTEM.get_or_init(detect)
+ }
+ 
+ #[cfg(windows)]
+-fn detect() -> bool {
++fn detect() -> u8 {
+     #[link(name = "kernel32")]
+     unsafe extern "system" {
+         fn GetUserDefaultUILanguage() -> u16;
+     }
+     // SAFETY: takes no arguments and only returns a language id.
+     let id = unsafe { GetUserDefaultUILanguage() };
+-    // Primary language 0x21 is Indonesian.
+-    id & 0x3ff == 0x21
++    // Primary language 0x21 is Indonesian, 0x0a Spanish.
++    match id & 0x3ff {
++        0x21 => 1,
++        0x0a => 2,
++        _ => 0,
++    }
+ }
+ 
+ #[cfg(not(windows))]
+-fn detect() -> bool {
+-    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).is_some_and(|v| v.starts_with("id"))
++fn detect() -> u8 {
++    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).map_or(0, |v| if v.starts_with("id") { 1 } else if v.starts_with("es") { 2 } else { 0 })
+ }
+ 
+ pub fn t(text: &str) -> &str {
+-    if !INDONESIAN.load(Ordering::Relaxed) {
+-        return text;
+-    }
+-    static MAP: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+-    MAP.get_or_init(|| TABLE.iter().copied().collect()).get(text).copied().unwrap_or(text)
++    static INDONESIAN: OnceLock<HashMap<&str, &str>> = OnceLock::new();
++    static SPANISH: OnceLock<HashMap<&str, &str>> = OnceLock::new();
++    let map = match CURRENT.load(Ordering::Relaxed) {
++        1 => INDONESIAN.get_or_init(|| TABLE.iter().copied().collect()),
++        2 => SPANISH.get_or_init(|| crate::i18n_es::TABLE.iter().copied().collect()),
++        _ => return text,
++    };
++    map.get(text).copied().unwrap_or(text)
  }
  
  const TABLE: &[(&str, &str)] = &[
++    ("Animated player background", "Latar player bergerak"),
++    ("The moving, blurred cover colours behind the maximized player. Turn it off if it feels heavy on your device.", "Warna sampul yang bergerak dan kabur di belakang player saat dimaksimalkan. Matikan jika terasa berat di perangkatmu."),
 +    ("Install", "Pasang"),
 +    ("All", "Semua"),
 +    ("Videos", "Video"),
@@ -3754,7 +3831,7 @@ index 5e79370..c7d344c 100644
      ("Backup & restore", "Cadangan & pemulihan"),
      ("Save your data or bring it back", "Simpan datamu atau pulihkan"),
      ("Back up", "Cadangkan"),
-@@ -214,6 +224,10 @@ const TABLE: &[(&str, &str)] = &[
+@@ -214,6 +233,10 @@ const TABLE: &[(&str, &str)] = &[
      ("Share", "Bagikan"),
      ("Download", "Unduh"),
      ("Show in folder", "Tampilkan di folder"),
@@ -3765,7 +3842,7 @@ index 5e79370..c7d344c 100644
      ("Remove like", "Batal suka"),
      ("Remove from playlist", "Hapus dari playlist"),
      ("Remove from library", "Hapus dari pustaka"),
-@@ -230,6 +244,8 @@ const TABLE: &[(&str, &str)] = &[
+@@ -230,6 +253,8 @@ const TABLE: &[(&str, &str)] = &[
      ("Shuffle", "Acak"),
      ("Shuffle play", "Putar acak"),
      ("Download all songs", "Unduh semua lagu"),
@@ -3774,6 +3851,392 @@ index 5e79370..c7d344c 100644
      ("Cancel", "Batal"),
      ("Change", "Ubah"),
      ("Close", "Tutup"),
+diff --git a/src/i18n_es.rs b/src/i18n_es.rs
+new file mode 100644
+index 0000000..afed8db
+--- /dev/null
++++ b/src/i18n_es.rs
+@@ -0,0 +1,380 @@
++//! Spanish (Spain), in the words music apps use there. Keys are the English text, as in `i18n`.
++
++pub const TABLE: &[(&str, &str)] = &[
++    ("Backup & restore", "Copia de seguridad y restauración"),
++    ("Save your data or bring it back", "Guarda tus datos o recupéralos"),
++    ("Back up", "Hacer copia"),
++    ("Saves your settings, app playlists and profile photo to one file. Sign-ins and downloaded songs are not included, and the file may hold private links you added.", "Guarda en un solo archivo tus ajustes, las listas de la app y tu foto de perfil. No incluye los inicios de sesión ni las canciones descargadas, y puede contener enlaces privados que hayas añadido."),
++    ("Save backup", "Guardar copia"),
++    ("Restore", "Restaurar"),
++    ("Replaces your settings with the ones in the file, adds its playlists and restarts Seven.", "Sustituye tus ajustes por los del archivo, añade sus listas y reinicia Seven."),
++    ("Choose file", "Elegir archivo"),
++    ("Backup saved", "Copia guardada"),
++    ("Couldn't save the backup. Try again.", "No se ha podido guardar la copia. Inténtalo de nuevo."),
++    ("Choose backup file", "Elegir archivo de copia"),
++    ("That file couldn't be read as a Seven backup.", "Ese archivo no es una copia de seguridad de Seven válida."),
++    ("Playlists in this backup:", "Listas en esta copia:"),
++    ("Restore it and restart Seven?", "¿Restaurar y reiniciar Seven?"),
++    ("Couldn't restore the backup. Try again.", "No se ha podido restaurar la copia. Inténtalo de nuevo."),
++    ("Have you used Seven before?", "¿Ya has usado Seven antes?"),
++    ("Pick the one that fits you.", "Elige la opción que vaya contigo."),
++    ("I'm new to Seven", "Es mi primera vez en Seven"),
++    ("I've used Seven before", "Ya he usado Seven"),
++    ("Press ? or / any time to see these again.", "Pulsa ? o / cuando quieras para volver a verlos."),
++    ("Welcome back", "Te damos la bienvenida de nuevo"),
++    ("Choose the backup file you saved to get your settings and playlists back.", "Elige la copia de seguridad que guardaste para recuperar tus ajustes y listas."),
++    ("Name, photo and sign in", "Nombre, foto e inicio de sesión"),
++    ("Name on Home", "Nombre en Inicio"),
++    ("What Home greets you with.", "El nombre con el que te saluda Inicio."),
++    ("Profile photo", "Foto de perfil"),
++    ("Your account's own picture, unless you choose one here.", "La foto de tu cuenta, a menos que elijas otra aquí."),
++    ("Account photo", "Foto de la cuenta"),
++    ("Go back to the picture your account has.", "Volver a la foto que tiene tu cuenta."),
++    ("Outline, mode and language", "Contorno, modo e idioma"),
++    ("Show what you're playing and customize your card", "Muestra lo que escuchas y personaliza tu tarjeta"),
++    ("Scrobble your plays", "Haz scrobbling de lo que escuchas"),
++    ("Your download folder", "Tu carpeta de descargas"),
++    ("The pill when Seven is away", "La píldora cuando Seven no está a la vista"),
++    ("Atmos and bit-perfect output", "Atmos y salida bit-perfect"),
++    ("Bring in your music", "Trae tu música"),
++    ("The keys and what they do", "Las teclas y lo que hacen"),
++    ("Play in sync with friends", "Escucha a la vez con tus amigos"),
++    ("The artists you hear most", "Los artistas que más escuchas"),
++    ("Translation, size and sources", "Traducción, tamaño y fuentes"),
++    ("Proxy and connection", "Proxy y conexión"),
++    ("Autoplay, volume and output", "Reproducción automática, volumen y salida"),
++    ("Presets and clipping", "Ajustes preestablecidos y distorsión"),
++    ("Videos, backdrop and buttons", "Vídeos, fondo y botones"),
++    ("The artist signature service", "El servicio de firmas de artistas"),
++    ("Tray, swipes and frame rate", "Bandeja, gestos y fotogramas"),
++    ("Logs to help find a bug", "Registros para localizar errores"),
++    ("Cache and space used", "Caché y espacio ocupado"),
++    ("Versions and what's new", "Versiones y novedades"),
++    ("Credits and thanks", "Créditos y agradecimientos"),
++    ("Language", "Idioma"),
++    ("Choose the language of the app.", "Elige el idioma de la app."),
++    ("Choose your language", "Elige tu idioma"),
++    ("Home", "Inicio"),
++    ("Search", "Buscar"),
++    ("Library", "Biblioteca"),
++    ("Settings", "Ajustes"),
++    ("Good morning", "Buenos días"),
++    ("Good afternoon", "Buenas tardes"),
++    ("Good evening", "Buenas tardes"),
++    ("Good night", "Buenas noches"),
++    ("Jump back in", "Sigue escuchando"),
++    ("Gacha here!", "¡Prueba suerte!"),
++    ("Random plays", "Al azar"),
++    ("Still stuck on what to listen to? Try random play! You can roll it here too, just like in the carousel.", "¿No sabes qué escuchar? ¡Prueba la reproducción al azar! También puedes lanzarla desde aquí, igual que en el carrusel."),
++    ("Sunday", "domingo"),
++    ("Monday", "lunes"),
++    ("Tuesday", "martes"),
++    ("Wednesday", "miércoles"),
++    ("Thursday", "jueves"),
++    ("Friday", "viernes"),
++    ("Saturday", "sábado"),
++    ("January", "enero"),
++    ("February", "febrero"),
++    ("March", "marzo"),
++    ("May", "mayo"),
++    ("June", "junio"),
++    ("July", "julio"),
++    ("August", "agosto"),
++    ("October", "octubre"),
++    ("December", "diciembre"),
++    ("Account", "Cuenta"),
++    ("Listening", "Escuchas"),
++    ("Listen together", "Escuchar en grupo"),
++    ("Wanna listen together with someone?", "¿Quieres escuchar música con alguien?"),
++    ("Play the same music at the same moment.", "Reproducid la misma música al mismo tiempo."),
++    ("Listen Together", "Escuchar juntos"),
++    ("Playback", "Reproducción"),
++    ("Hi-res audio", "Audio en alta resolución"),
++    ("Downloads", "Descargas"),
++    ("Lyrics", "Letra"),
++    ("Signature", "Firma"),
++    ("Appearance", "Apariencia"),
++    ("Player appearance", "Apariencia del reproductor"),
++    ("Window", "Ventana"),
++    ("Updates", "Actualizaciones"),
++    ("Network", "Red"),
++    ("Import", "Importar"),
++    ("Keyboard shortcuts", "Atajos de teclado"),
++    ("About Seven", "Acerca de Seven"),
++    ("You", "Tú"),
++    ("Storage", "Almacenamiento"),
++    ("Diagnostics", "Diagnóstico"),
++    ("24-hour clock", "Formato de 24 horas"),
++    ("Animated artwork", "Portadas animadas"),
++    ("Animated background", "Fondo animado"),
++    ("Auto updates", "Actualizaciones automáticas"),
++    ("Autoplay", "Reproducción automática"),
++    ("Bit-perfect output", "Salida bit-perfect"),
++    ("Blurred carousel background", "Fondo del carrusel desenfocado"),
++    ("Edge fades", "Bordes difuminados"),
++    ("Fast scroll", "Desplazamiento rápido"),
++    ("Random play", "Reproducción al azar"),
++    ("Press R to roll again, Esc to close.", "Pulsa R para volver a tirar y Esc para cerrar."),
++    ("Not enough songs to roll yet. Play or like some music first.", "Aún no hay suficientes canciones. Escucha algo o marca algunas con Me gusta."),
++    ("Top fade thickness", "Grosor del difuminado superior"),
++    ("How thick Home's fade at the top lays, under the name that stays there when you scroll: thin lets the rows show through, thick hides them. Zero removes it.", "Grosor del difuminado de la parte superior de Inicio, bajo el nombre que se queda fijo al desplazarte: fino deja ver las filas, grueso las oculta. Con cero desaparece."),
++    ("Soft fades at the top and the bottom of pages that scroll, and under the search box and Settings' title. Off lets rows run to the edges. Home's top fade stays either way.", "Difuminado suave arriba y abajo en las páginas con desplazamiento, y bajo el buscador y el título de Ajustes. Si lo desactivas, las filas llegan hasta los bordes. El difuminado superior de Inicio se mantiene."),
++    ("Check for updates", "Buscar actualizaciones"),
++    ("Clear cache", "Borrar caché"),
++    ("Clear junk", "Borrar archivos innecesarios"),
++    ("Clock burn-in protection", "Protección contra quemado en modo reloj"),
++    ("Close to tray", "Cerrar a la bandeja"),
++    ("Colour icons to the song", "Iconos con el color de la canción"),
++    ("Crossfade length", "Duración del fundido"),
++    ("Crossfade songs", "Fundido entre canciones"),
++    ("Download folder", "Carpeta de descargas"),
++    ("Follow the general outline", "Usar el contorno general"),
++    ("Frame rate limit", "Límite de fotogramas"),
++    ("Gradient dynamic island", "Isla dinámica con degradado"),
++    ("Gradient player background", "Fondo del reproductor con degradado"),
++    ("HD music videos", "Vídeos musicales en HD"),
++    ("Hidden playlists", "Listas ocultas"),
++    ("Home background follows the cover", "Fondo de Inicio según la portada"),
++    ("Lyrics in the island", "Letra en la isla"),
++    ("Lyrics sources", "Fuentes de letras"),
++    ("Match Windows volume", "Igualar el volumen de Windows"),
++    ("Mode", "Modo"),
++    ("Music video backdrop", "Fondo con vídeo musical"),
++    ("Name", "Nombre"),
++    ("Old maximize player", "Reproductor maximizado clásico"),
++    ("Open on hover", "Abrir al pasar el cursor"),
++    ("Open the player when idle", "Abrir el reproductor en reposo"),
++    ("Outline", "Contorno"),
++    ("Dynamic island outline", "Contorno de la isla dinámica"),
++    ("General outline", "Contorno general"),
++    ("Output device", "Dispositivo de salida"),
++    ("Output", "Salida"),
++    ("Gacha music", "Música al azar"),
++    ("Reverse the swipe direction", "Invertir la dirección del gesto"),
++    ("Save a log", "Guardar registro"),
++    ("Log files", "Archivos de registro"),
++    ("Scroll long titles on hover", "Desplazar títulos largos al pasar el cursor"),
++    ("Smooth animations", "Animaciones fluidas"),
++    ("Swipe to change song in the player", "Deslizar para cambiar de canción en el reproductor"),
++    ("Swipe to go back and forward", "Deslizar para ir atrás y adelante"),
++    ("Used by Seven", "Usado por Seven"),
++    ("Version history", "Historial de versiones"),
++    ("Volume normalization", "Normalizar volumen"),
++    ("Volume bar", "Barra de volumen"),
++    ("What's new", "Novedades"),
++    ("Text size", "Tamaño del texto"),
++    ("Translation", "Traducción"),
++    ("Add to playlist", "Añadir a una lista"),
++    ("Add to queue", "Añadir a la cola"),
++    ("Play next", "Reproducir a continuación"),
++    ("View queue", "Ver la cola"),
++    ("Start radio", "Iniciar radio"),
++    ("Share song", "Compartir canción"),
++    ("Share", "Compartir"),
++    ("Download", "Descargar"),
++    ("Show in folder", "Mostrar en la carpeta"),
++    ("Remove like", "Quitar de Me gusta"),
++    ("Remove from playlist", "Quitar de la lista"),
++    ("Remove from library", "Quitar de la biblioteca"),
++    ("Remove from favourites", "Quitar de favoritos"),
++    ("Unpin from sidebar", "Desanclar de la barra lateral"),
++    ("Pin to sidebar", "Anclar a la barra lateral"),
++    ("Hide from sidebar", "Ocultar de la barra lateral"),
++    ("Hide dynamic island", "Ocultar isla dinámica"),
++    ("Sleep timer", "Temporizador de apagado"),
++    ("Delete playlist", "Eliminar lista"),
++    ("Delete from device", "Eliminar del dispositivo"),
++    ("Edit playlist", "Editar lista"),
++    ("New playlist", "Nueva lista"),
++    ("Play", "Reproducir"),
++    ("Shuffle", "Aleatorio"),
++    ("Shuffle play", "Reproducción aleatoria"),
++    ("Download all songs", "Descargar todas las canciones"),
++    ("Download album", "Descargar álbum"),
++    ("Download playlist", "Descargar lista"),
++    ("Cancel", "Cancelar"),
++    ("Change", "Cambiar"),
++    ("Close", "Cerrar"),
++    ("Done", "Hecho"),
++    ("Later", "Más tarde"),
++    ("Open", "Abrir"),
++    ("Open folder", "Abrir carpeta"),
++    ("Show", "Mostrar"),
++    ("Show all", "Mostrar todo"),
++    ("Read", "Leer"),
++    ("Check now", "Comprobar ahora"),
++    ("Restart", "Reiniciar"),
++    ("Restart to update", "Reiniciar para actualizar"),
++    ("Update now", "Actualizar ahora"),
++    ("Got it", "Entendido"),
++    ("See all notes", "Ver todas las notas"),
++    ("Try again", "Reintentar"),
++    ("Sign out", "Cerrar sesión"),
++    ("Sign in with Google", "Iniciar sesión con Google"),
++    ("Connect", "Conectar"),
++    ("Disconnect", "Desconectar"),
++    ("Choose photo", "Elegir foto"),
++    ("Use account photo", "Usar la foto de la cuenta"),
++    ("Scan device", "Buscar dispositivos"),
++    ("Playlists", "Listas"),
++    ("Favourite Songs", "Canciones que te gustan"),
++    ("Songs", "Canciones"),
++    ("Albums", "Álbumes"),
++    ("Artists", "Artistas"),
++    ("Downloaded", "Descargado"),
++    ("Uploads", "Subidas"),
++    ("New", "Nuevo"),
++    ("Local", "Local"),
++    ("Transfer", "Transferir"),
++    ("Minimize", "Minimizar"),
++    ("Save image", "Guardar imagen"),
++    ("Dismiss", "Descartar"),
++    ("View", "Ver"),
++    ("Keep playing similar songs when the queue ends.", "Seguir con canciones parecidas cuando termine la cola."),
++    ("Turn loud songs down to the same level, like streaming apps do.", "Baja las canciones fuertes al mismo nivel, como las apps de streaming."),
++    ("Space the volume slider out the way ears hear loudness, so quiet levels aren't squeezed into its first few pixels.", "Reparte el control de volumen según cómo percibe el oído, para que los niveles bajos no queden apretados en los primeros píxeles."),
++    ("Where the music plays. If the chosen device isn't connected, Seven uses the Windows default until the device is back.", "Dónde suena la música. Si el dispositivo elegido no está conectado, Seven usa el predeterminado de Windows hasta que vuelva."),
++    ("Blend the end of each song into the start of the next.", "Funde el final de cada canción con el principio de la siguiente."),
++    ("Jump over talking, skits and sponsor breaks in music videos, as marked by the SponsorBlock community. Album songs don't have any.", "Salta las charlas, los sketches y los anuncios de patrocinadores en los vídeos musicales, según la comunidad de SponsorBlock. Las canciones de álbum no tienen."),
++    ("Pause playback when a half-hour timer runs out, easing the volume down over its last 30 seconds instead of stopping mid-song.", "Pausa la reproducción cuando termina un temporizador de media hora, bajando el volumen durante los últimos 30 segundos en lugar de cortar la canción."),
++    ("Shape the sound from deep bass to treble, on everything Seven plays. Only what you hear changes: not downloads, or what others in a jam hear.", "Ajusta el sonido, de graves profundos a agudos, en todo lo que reproduce Seven. Solo cambia lo que tú oyes: no las descargas ni lo que oyen los demás en grupo."),
++    ("Turn everything down by as much as the bands boost, so loud songs are less likely to crackle.", "Baja el volumen general tanto como suban las bandas, para que las canciones fuertes distorsionen menos."),
++    ("Play YouTube audio immediately and upgrade to hi-res in the background, instead of waiting for the addon to answer first.", "Reproduce el audio de YouTube al momento y cambia a alta resolución en segundo plano, sin esperar a que responda el complemento."),
++    ("Japanese, Korean, Chinese, Cyrillic and other scripts in Latin letters. Timed with the lyrics when the source has it.", "Japonés, coreano, chino, cirílico y otros alfabetos en letras latinas. Sincronizado con la letra cuando la fuente lo permite."),
++    ("Translated by Unison, or Google when it can't. Lyrics that ship their own translation use it.", "Traducido por Unison, o por Google si no puede. Las letras que traen su propia traducción la usan."),
++    ("Make the lyrics larger or smaller. Works on top of the theme's own size.", "Agranda o reduce la letra. Se suma al tamaño propio del tema."),
++    ("Enabled sources are shown in this order.", "Las fuentes activadas se muestran en este orden."),
++    ("The island, small or open, wears the maximized player's gradient. Off keeps it solid OLED black.", "La isla, pequeña o abierta, usa el degradado del reproductor maximizado. Desactivado, se queda en negro OLED."),
++    ("On: resting the pointer on the island opens it. Off: click the island to open it, and click the open card to bring Seven up.", "Activado: al dejar el cursor sobre la isla se abre. Desactivado: haz clic en la isla para abrirla, y en la tarjeta abierta para mostrar Seven."),
++    ("Show the line being sung in the small pill and the open card. Off shows the title and artist instead.", "Muestra el verso que suena en la píldora pequeña y en la tarjeta abierta. Desactivado, muestra el título y el artista."),
++    ("The edge of the island and its menu. Greyed while the island follows the general outline.", "El borde de la isla y su menú. Aparece atenuado mientras la isla usa el contorno general."),
++    ("On: the island wears the Outline chosen under Appearance.", "Activado: la isla usa el contorno elegido en Apariencia."),
++    ("A gradient of the carousel's cover colour behind Home. Off keeps it black.", "Un degradado del color de la portada del carrusel detrás de Inicio. Desactivado, se queda en negro."),
++    ("A song title that doesn't fit slides to show its end while the pointer rests on it.", "Un título que no cabe se desliza para mostrar el final mientras el cursor está encima."),
++    ("Now Playing's flat background becomes a soft gradient of several colours taken from the cover. Off keeps it flat.", "El fondo liso de Reproduciendo ahora pasa a ser un degradado suave con varios colores de la portada. Desactivado, se queda liso."),
++    ("The Home carousel stands on its cover, blurred. Off uses the same soft multi-colour gradient as the player.", "El carrusel de Inicio se apoya en su portada desenfocada. Desactivado, usa el mismo degradado multicolor que el reproductor."),
++    ("While a song plays, the full Now Playing opens by itself once the pointer and keyboard have rested this long, from any page. Never turns it off.", "Mientras suena una canción, el reproductor completo se abre solo cuando el ratón y el teclado llevan este tiempo sin usarse, desde cualquier página. Con Nunca no se abre."),
++    ("The time beside the player's buttons and on Home reads 13:05. Off uses 1:05 PM.", "La hora junto a los botones del reproductor y en Inicio se muestra como 13:05. Desactivado, como 1:05 p. m."),
++    ("Clock mode slowly shifts the clock, date and title a few points every minute so an OLED screen does not keep a ghost of it. Off keeps everything still.", "El modo reloj mueve unos píxeles cada minuto la hora, la fecha y el título para que una pantalla OLED no se marque. Desactivado, todo queda fijo."),
++    ("Brings back the earlier Now Playing: glass buttons, cover reflection, left-aligned title, volume at the top right. Off is the minimal layout.", "Recupera el reproductor anterior: botones de cristal, reflejo de la portada, título a la izquierda y volumen arriba a la derecha. Desactivado, se usa el diseño minimalista."),
++    ("The marks — play, shuffle, repeat, the progress bar — take the sleeve's colour. Off keeps the app's own.", "Los iconos (reproducir, aleatorio, repetir y la barra de progreso) toman el color de la portada. Desactivado, conservan el de la app."),
++    ("Replaces the GPU shader blur behind pages with a flat ambient tint. Much lighter on an integrated GPU: less heat, less battery, a lower fan.", "Sustituye el desenfoque por GPU detrás de las páginas por un tono ambiental liso. Mucho más ligero en gráficas integradas: menos calor, menos batería y menos ventilador."),
++    ("For the whole app and the lyrics. Any font installed on this PC works, e.g. one made for your language.", "Para toda la app y la letra. Sirve cualquier fuente instalada en este PC, por ejemplo una pensada para tu idioma."),
++    ("Ask for the music video at up to 1080p rather than 720p. The clip comes down whole before the first picture shows, so the higher picture is a longer wait and a bigger file in the cache.", "Pide el vídeo musical en hasta 1080p en lugar de 720p. El vídeo se descarga entero antes de mostrar la primera imagen, así que más calidad significa más espera y un archivo más grande en caché."),
++    ("The song's video stands behind the player as soon as it opens, rather than only when the V key is pressed. The key still works either way.", "El vídeo de la canción aparece detrás del reproductor nada más abrirlo, y no solo al pulsar la tecla V. La tecla funciona en ambos casos."),
++    ("Show the volume slider under the transport and beside the player bar. Off gives the room back on small screens.", "Muestra el control de volumen bajo los botones y junto a la barra del reproductor. Desactivado, deja más espacio en pantallas pequeñas."),
++    ("Apple's moving album covers in Now Playing, the player and the tiles on Home. Costs memory while a song plays, and gives it back when the song ends.", "Las portadas animadas de Apple en Reproduciendo ahora, el reproductor y las tarjetas de Inicio. Usa memoria mientras suena la canción y la libera al terminar."),
++    ("Keep the lines already sung above the one being sung, the way am-lyrics shows them. Off, only the current line and what's next stay on the sheet.", "Mantiene los versos ya cantados encima del actual, como en am-lyrics. Desactivado, solo se ven el verso actual y los siguientes."),
++    ("The album art slowly drifts behind everything.", "La portada se desplaza lentamente detrás de todo."),
++    ("Draw animations at your screen's full refresh rate instead of 15 to 30 frames a second. Smoother, but uses more CPU and GPU; turn it off on a slow PC or to save battery.", "Dibuja las animaciones a la frecuencia de refresco de tu pantalla en lugar de 15 a 30 fotogramas por segundo. Más fluido, pero usa más CPU y GPU; desactívalo en un PC lento o para ahorrar batería."),
++    ("Thin bars on either side of the player that move with the audio level. Asks for a few extra frames a second while music plays.", "Barras finas a ambos lados del reproductor que se mueven con el nivel de audio. Necesita algunos fotogramas más por segundo mientras suena la música."),
++    ("The background swells with the beat.", "El fondo late al ritmo."),
++    ("Show the codec, sample rate and bitrate of what's playing at the foot of the cover in Now Playing, whatever the source.", "Muestra el códec, la frecuencia de muestreo y la tasa de bits de lo que suena al pie de la portada en Reproduciendo ahora, sea cual sea la fuente."),
++    ("Clicking × hides the window and keeps the music playing. Click the tray icon to bring it back, or right-click it to quit.", "Al pulsar × la ventana se oculta y la música sigue. Haz clic en el icono de la bandeja para recuperarla, o clic derecho para salir."),
++    ("Two fingers across the touchpad go back (right) and forward (left), as in a browser. A carousel that scrolls sideways keeps its own swipes.", "Desliza dos dedos en el panel táctil para ir atrás (derecha) y adelante (izquierda), como en un navegador. Los carruseles horizontales mantienen su propio gesto."),
++    ("In Now Playing, two fingers across the touchpad play the previous song (right) or the next one (left).", "En Reproduciendo ahora, desliza dos dedos en el panel táctil para poner la canción anterior (derecha) o la siguiente (izquierda)."),
++    ("For touchpads set to natural scrolling the other way round: right goes forward, left goes back.", "Para paneles táctiles con desplazamiento natural al revés: derecha avanza, izquierda retrocede."),
++    ("The app draws with the new renderer from the next start.", "La app dibuja con el nuevo motor a partir del próximo inicio."),
++    ("Writes what the app is doing to a file, to help find a bug. Off by default, so nothing extra runs in the background. Turn it on, repeat the problem, then open the folder below.", "Escribe en un archivo lo que hace la app para ayudar a localizar errores. Está desactivado de fábrica para que no haya nada extra en segundo plano. Actívalo, repite el problema y abre la carpeta de abajo."),
++    ("Opens the folder with seven.log (this session) and seven.prev.log (the one before). Send them when something misbehaves, such as a seek that lands in the wrong place.", "Abre la carpeta con seven.log (esta sesión) y seven.prev.log (la anterior). Envíalos cuando algo falle, como un salto que cae donde no debe."),
++    ("Download a new version as soon as it's found. Turn it off and Seven only tells you about it, and waits for you to download it. Either way it only installs when you restart.", "Descarga la nueva versión en cuanto aparece. Si lo desactivas, Seven solo te avisa y espera a que la descargues. En ambos casos solo se instala al reiniciar."),
++    ("The release notes of the version you're running.", "Las notas de la versión que estás usando."),
++    ("The notes of the last few releases together, handy if you skipped some versions.", "Las notas de las últimas versiones juntas, útil si te saltaste alguna."),
++    ("Show what you're playing on your Discord profile.", "Muestra lo que escuchas en tu perfil de Discord."),
++    ("Discord repeats the song, not the artist, beside your name in a channel.", "Discord repite la canción, no el artista, junto a tu nombre en un canal."),
++    ("Hi-Res, lossless and Dolby specs on the card's last line.", "Datos de Hi-Res, sin pérdida y Dolby en la última línea de la tarjeta."),
++    ("The activity and its name.", "La actividad y su nombre."),
++    ("The verb shown above the card.", "El verbo que aparece encima de la tarjeta."),
++    ("What follows the verb. Empty shows Seven.", "Lo que va después del verbo. Si está vacío, muestra Seven."),
++    ("You're offline", "Estás sin conexión"),
++    ("You're back online", "Vuelves a estar en línea"),
++    ("Your connection is working again.", "Tu conexión funciona de nuevo."),
++    ("Full release notes on GitHub", "Notas completas de la versión en GitHub"),
++    ("Loading release notes…", "Cargando notas de la versión…"),
++    ("Recent releases", "Versiones recientes"),
++    ("Loading releases…", "Cargando versiones…"),
++    ("There are no releases yet.", "Aún no hay ninguna versión."),
++    ("No notes for this release.", "Esta versión no tiene notas."),
++    ("Here's what changed.", "Esto es lo que ha cambiado."),
++    ("Press ? (or just the / key) any time to open or close this; a click anywhere closes it too. Change a key in Settings › Keyboard shortcuts.", "Pulsa ? (o solo la tecla /) cuando quieras para abrir o cerrar esto; un clic en cualquier sitio también lo cierra. Cambia las teclas en Ajustes › Atajos de teclado."),
++    ("Sign in to YouTube Music", "Inicia sesión en YouTube Music"),
++    ("Your week in music is ready", "Tu resumen musical de la semana está listo"),
++    ("Your week in music", "Tu semana en música"),
++    ("Top songs", "Canciones más escuchadas"),
++    ("Play a few songs and they will show up here.", "Escucha algunas canciones y aparecerán aquí."),
++    ("Top artist", "Artista más escuchado"),
++    ("Save weekly recap", "Guardar resumen semanal"),
++    ("By using Seven, you agree to all of this.", "Al usar Seven, aceptas todo lo anterior."),
++    ("Welcome to Seven", "Te damos la bienvenida a Seven"),
++    ("Let's start listening!", "¡Vamos a escuchar música!"),
++    ("Get started", "Empezar"),
++    ("Terms of Use", "Condiciones de uso"),
++    ("I've read all of this and agree", "He leído todo y lo acepto"),
++    ("Continue", "Continuar"),
++    ("Bring your music with you", "Trae tu música contigo"),
++    ("Yes, import now", "Sí, importar ahora"),
++    ("Skip for now", "Omitir por ahora"),
++    ("Choose your theme", "Elige tu tema"),
++    ("Dark", "Oscuro"),
++    ("Light", "Claro"),
++    ("System", "Sistema"),
++    ("All", "Todo"),
++    ("Videos", "Vídeos"),
++    ("From your library", "De tu biblioteca"),
++    ("See all", "Ver todo"),
++    ("Song", "Canción"),
++    ("Artist", "Artista"),
++    ("Album", "Álbum"),
++    ("Playlist", "Lista"),
++    ("Nothing in your library matches", "Nada en tu biblioteca coincide"),
++    ("Animated player background", "Fondo animado del reproductor"),
++    ("The moving, blurred cover colours behind the maximized player. Turn it off if it feels heavy on your device.", "Los colores de la portada, desenfocados y en movimiento, detrás del reproductor maximizado. Desactívalo si tu equipo va lento."),
++    ("Choose your outline style", "Elige el estilo del contorno"),
++    ("You can change it later in Settings.", "Puedes cambiarlo más tarde en Ajustes."),
++    ("Make it yours", "Dale tu toque"),
++    ("Pick a photo and the name Seven greets you with. You can change both later in Settings.", "Elige una foto y el nombre con el que te saludará Seven. Podrás cambiarlos después en Ajustes."),
++    ("Your name", "Tu nombre"),
++    ("Start listening", "Empezar a escuchar"),
++    ("No internet connection. Playing your downloaded songs instead; the music on this device is here too.", "Sin conexión a internet. Se están reproduciendo tus canciones descargadas; la música de este dispositivo también está aquí."),
++    ("No internet connection. You can still play your downloads and the music on this device.", "Sin conexión a internet. Aún puedes escuchar tus descargas y la música de este dispositivo."),
++    ("Play downloads", "Reproducir descargas"),
++    ("Local music", "Música local"),
++    ("Downloaded music", "Música descargada"),
++    ("Checking…", "Comprobando…"),
++    ("Retry", "Reintentar"),
++    ("NEW VERSION AVAILABLE", "NUEVA VERSIÓN DISPONIBLE"),
++    ("WHAT'S NEW", "NOVEDADES"),
++    ("VERSION HISTORY", "HISTORIAL DE VERSIONES"),
++    ("The version you're running.", "La versión que estás usando."),
++    ("Show details", "Mostrar detalles"),
++    ("Installed", "Instalada"),
++    ("Newer", "Más reciente"),
++    ("Go to", "Ir a"),
++    ("Now playing", "Reproduciendo ahora"),
++    ("Help", "Ayuda"),
++    ("Show or hide this card", "Mostrar u ocultar esta tarjeta"),
++    ("Play / pause", "Reproducir / pausar"),
++    ("Next song", "Canción siguiente"),
++    ("Previous song", "Canción anterior"),
++    ("Volume up", "Subir volumen"),
++    ("Volume down", "Bajar volumen"),
++    ("Mute", "Silenciar"),
++    ("Up next", "A continuación"),
++    ("Full-screen lyrics (in now playing)", "Letra a pantalla completa (en Reproduciendo ahora)"),
++    ("Music video player", "Reproductor de vídeo musical"),
++    ("Back", "Atrás"),
++    ("Forward", "Adelante"),
++    ("Close now playing", "Cerrar Reproduciendo ahora"),
++    ("Mini player", "Minirreproductor"),
++    ("Clock mode", "Modo reloj"),
++    ("Default", "Predeterminado"),
++    ("No outline", "Sin contorno"),
++    ("April", "abril"),
++    ("September", "septiembre"),
++    ("November", "noviembre"),
++    // Android's own.
++    ("Install", "Instalar"),
++    ("Save a copy", "Guardar una copia"),
++    ("Saved a copy", "Copia guardada"),
++    ("Clock mode (in now playing)", "Modo reloj (en Reproduciendo ahora)"),
++];
 diff --git a/src/images.rs b/src/images.rs
 index 0ed4bb7..f200489 100644
 --- a/src/images.rs
@@ -4138,7 +4601,7 @@ index 2af95ce..2c095c0 100644
  pub fn remove_track(id: &str, index: usize) {
      let mut s = store();
 diff --git a/src/main.rs b/src/main.rs
-index aaa0537..6c1d5aa 100644
+index aaa0537..4bf1ed8 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,5 +1,11 @@
@@ -4154,7 +4617,13 @@ index aaa0537..6c1d5aa 100644
  mod appicon;
  mod apple;
  mod album_logo;
-@@ -21,10 +27,18 @@ mod bestpart;
+@@ -16,15 +22,24 @@ mod child_process;
+ mod backend;
+ mod friendly;
+ mod i18n;
++mod i18n_es;
+ mod backup;
+ mod bestpart;
  mod bidi;
  mod cache;
  mod deeplink;
@@ -4173,7 +4642,7 @@ index aaa0537..6c1d5aa 100644
  mod images;
  mod island;
  mod jam;
-@@ -32,8 +46,10 @@ mod innertube;
+@@ -32,8 +47,10 @@ mod innertube;
  mod jsc;
  mod lastfm;
  mod localpl;
@@ -4184,7 +4653,7 @@ index aaa0537..6c1d5aa 100644
  mod media;
  mod model;
  mod motion;
-@@ -48,7 +64,9 @@ mod sysvol;
+@@ -48,7 +65,9 @@ mod sysvol;
  mod theme;
  mod transfer;
  mod translate;
@@ -4194,7 +4663,7 @@ index aaa0537..6c1d5aa 100644
  mod turnstile;
  mod ui;
  mod update;
-@@ -68,7 +86,41 @@ use crossbeam_channel::unbounded;
+@@ -68,7 +87,41 @@ use crossbeam_channel::unbounded;
  pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
  pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
  
@@ -4236,7 +4705,7 @@ index aaa0537..6c1d5aa 100644
      // Child-process modes for the webview windows (see login.rs / turnstile.rs).
      let mut args = std::env::args_os().skip(1);
      if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-@@ -112,7 +164,11 @@ fn main() -> eframe::Result {
+@@ -112,7 +165,11 @@ fn main() -> eframe::Result {
      if let Some(link) = link {
          deeplink::push(link);
      }
@@ -4248,7 +4717,7 @@ index aaa0537..6c1d5aa 100644
      guard_settings(&data_dir());
      backup::apply_pending(&data_dir());
      // Before the window exists, so its first size already follows the choice.
-@@ -136,8 +192,13 @@ fn main() -> eframe::Result {
+@@ -136,8 +193,13 @@ fn main() -> eframe::Result {
          viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
      }
      let renderer = renderer::init(&data_dir());
@@ -4262,7 +4731,7 @@ index aaa0537..6c1d5aa 100644
          #[cfg(target_os = "linux")]
          event_loop_builder: if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty())
              && std::env::var_os("BITCHORD_NATIVE_WAYLAND").is_none()
-@@ -221,6 +282,8 @@ fn main() -> eframe::Result {
+@@ -221,6 +283,8 @@ fn main() -> eframe::Result {
  
          let (audio_tx, audio_rx) = unbounded();
          let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
@@ -4271,7 +4740,7 @@ index aaa0537..6c1d5aa 100644
  
          let data_dir = data_dir();
          let (resp_tx, resp_rx) = unbounded();
-@@ -280,7 +343,13 @@ fn main() -> eframe::Result {
+@@ -280,7 +344,13 @@ fn main() -> eframe::Result {
      let run = eframe::run_native(
          "Seven",
          options,
@@ -4286,7 +4755,7 @@ index aaa0537..6c1d5aa 100644
      );
      #[cfg(target_os = "linux")]
      {
-@@ -452,12 +521,22 @@ fn data_dir() -> std::path::PathBuf {
+@@ -452,12 +522,22 @@ fn data_dir() -> std::path::PathBuf {
      if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
          return d.into();
      }
@@ -5702,7 +6171,7 @@ index 480a592..667d050 100644
              wake.request_repaint();
          });
 diff --git a/src/ui/mod.rs b/src/ui/mod.rs
-index 82ee8f5..e296bde 100644
+index 82ee8f5..b55bb0c 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
 @@ -50,7 +50,7 @@ use std::time::Duration;
@@ -5797,7 +6266,17 @@ index 82ee8f5..e296bde 100644
              fresh: get("anim_bg").is_none(),
              net: None,
              swipe_nav: get("swipe_nav").is_some_and(|v| v == "1"),
-@@ -1697,8 +1723,9 @@ impl App {
+@@ -1628,7 +1654,8 @@ impl App {
+             island_follow_outline: get("island_follow_outline").is_some_and(|v| v == "1"),
+             island_hover: get("island_hover").is_none_or(|v| v == "1"),
+             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
+-            disable_blur: get("disable_blur").is_none_or(|v| v == "1"),
++            // New installs start with the animated background on; anyone updating keeps their choice.
++            disable_blur: get("disable_blur").is_some_and(|v| v == "1"),
+             animated_artwork: get("animated_artwork").is_some_and(|v| v == "1"),
+             show_best_part: get("show_best_part").is_none_or(|v| v == "1"),
+             show_volume: get("show_volume").is_none_or(|v| v == "1"),
+@@ -1697,8 +1724,9 @@ impl App {
              lyrics_extras: None,
              lyrics_share: None,
              extras_asked: None,
@@ -5809,7 +6288,7 @@ index 82ee8f5..e296bde 100644
              lyric_prefs: lyric_prefs::Prefs::load(&get),
              lyric_view: Default::default(),
              sidebar_lyric_view: Default::default(),
-@@ -1826,6 +1853,33 @@ impl App {
+@@ -1826,6 +1854,33 @@ impl App {
          self.page_loaded();
      }
  
@@ -5843,7 +6322,7 @@ index 82ee8f5..e296bde 100644
      fn nav_back(&mut self) {
          if self.np_open {
              self.np_open = false;
-@@ -2074,6 +2128,10 @@ impl App {
+@@ -2074,6 +2129,10 @@ impl App {
              _ => String::new(),
          };
          self.search_text = self.search_synced.clone();
@@ -5854,7 +6333,7 @@ index 82ee8f5..e296bde 100644
          self.suggestions = Default::default();
          self.suggest_sel = None;
          // Choosing a transfer match lasts while searching; any other page ends it.
-@@ -2306,7 +2364,14 @@ impl App {
+@@ -2306,7 +2365,14 @@ impl App {
      /// Height of the bottom player area: the 52-point pill, the 20 it floats above the
      /// edge on, and a little more for its shadow.
      fn bar_height(&self) -> f32 {
@@ -5870,7 +6349,7 @@ index 82ee8f5..e296bde 100644
      }
  
      fn toast(&mut self, msg: impl Into<String>) {
-@@ -2388,8 +2453,20 @@ impl App {
+@@ -2388,8 +2454,20 @@ impl App {
          self.skip_segments(ctx, now);
          // System media controls and taskbar buttons follow the player however it changed.
          let playing = self.playing() || self.buffering;
@@ -5891,7 +6370,7 @@ index 82ee8f5..e296bde 100644
          }
          self.request_lyric_extras();
          self.island_tick(ctx);
-@@ -2561,8 +2638,12 @@ impl eframe::App for App {
+@@ -2561,8 +2639,12 @@ impl eframe::App for App {
              return;
          }
          let ctx = ui.ctx().clone();
@@ -5904,7 +6383,7 @@ index 82ee8f5..e296bde 100644
          let screen = ctx.content_rect();
  
          crate::i18n::set(self.language);
-@@ -2572,7 +2653,7 @@ impl eframe::App for App {
+@@ -2572,7 +2654,7 @@ impl eframe::App for App {
          self.sync_look();
          let look = self.look();
          // Now playing is dark; once it's most of the way up, so is the player bar under it.
@@ -5913,7 +6392,7 @@ index 82ee8f5..e296bde 100644
          // The picture belongs to the player: it ends when the player goes down, and the
          // decoder stops with it rather than running a clip nothing is showing. What it
          // returns to is the setting, so the V key is a hand on the same light.
-@@ -2601,6 +2682,9 @@ impl eframe::App for App {
+@@ -2601,6 +2683,9 @@ impl eframe::App for App {
          }
          let pages_light = self.light_pages(&ctx);
          fx::mode_fade(&ctx, pages_light);
@@ -5923,7 +6402,7 @@ index 82ee8f5..e296bde 100644
          let light = pages_light && np < 0.5 && !self.fullscreen;
          theme::set_mode(&ctx, light);
          if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
-@@ -2614,7 +2698,9 @@ impl eframe::App for App {
+@@ -2614,7 +2699,9 @@ impl eframe::App for App {
          // Once now playing has slid all the way up it hides everything but the player
          // bar, so the pages and the full-screen background under it aren't drawn.
          let covered = !self.fullscreen && np >= 1.0;
@@ -5934,7 +6413,7 @@ index 82ee8f5..e296bde 100644
          titlebar::set_fullscreen(&ctx, self.fullscreen);
          // While the maximized player is up (or still sliding away) the window buttons keep
          // its flat, fading look; everywhere else they are the glass pill.
-@@ -2626,7 +2712,7 @@ impl eframe::App for App {
+@@ -2626,7 +2713,7 @@ impl eframe::App for App {
          // full window keeps its corners.
          crate::fullscreen::set_rounded((layout == mini::Layout::Mini).then(|| (theme::thumb_radius() + 1.0) * ctx.pixels_per_point()));
          if layout != mini::Layout::Full {
@@ -5943,7 +6422,7 @@ index 82ee8f5..e296bde 100644
              if layout == mini::Layout::Mini {
                  mini::strip(self, ui, now);
                  titlebar::resize_sides(&ctx);
-@@ -2637,7 +2723,7 @@ impl eframe::App for App {
+@@ -2637,7 +2724,7 @@ impl eframe::App for App {
              dev_screenshot(&ctx, now);
              return;
          }
@@ -5952,7 +6431,7 @@ index 82ee8f5..e296bde 100644
          if !self.fullscreen && !covered {
              // The top of the window, down to the search box's row: what's on it comes after.
              titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
-@@ -2656,6 +2742,13 @@ impl eframe::App for App {
+@@ -2656,6 +2743,13 @@ impl eframe::App for App {
                  });
          }
          if !self.fullscreen && !covered {
@@ -5966,7 +6445,7 @@ index 82ee8f5..e296bde 100644
              // One navigation: the tab bar floats over the page (see `tabbar`), so the
              // main section is the whole window.
              let section = ui.available_rect_before_wrap();
-@@ -2680,13 +2773,15 @@ impl eframe::App for App {
+@@ -2680,13 +2774,15 @@ impl eframe::App for App {
              let main_right = ui.available_rect_before_wrap().right();
              egui::CentralPanel::default()
                  .frame(egui::Frame::new().inner_margin(egui::Margin {
@@ -5986,7 +6465,7 @@ index 82ee8f5..e296bde 100644
                      bottom: 0,
                  }))
                  .show(ui, |ui| {
-@@ -2697,6 +2792,7 @@ impl eframe::App for App {
+@@ -2697,6 +2793,7 @@ impl eframe::App for App {
              // The player: a frosted strip over the bottom of the main section, above the
              // pages, so their last rows fade under it instead of stopping at a seam.
              let strip = egui::Rect::from_min_max(egui::pos2(section.left(), screen.bottom() - self.bar_height()), egui::pos2(main_right, screen.bottom()));
@@ -5994,7 +6473,7 @@ index 82ee8f5..e296bde 100644
              egui::Area::new(egui::Id::new("player-bar"))
                  .fixed_pos(strip.min)
                  .order(egui::Order::Middle)
-@@ -2711,7 +2807,14 @@ impl eframe::App for App {
+@@ -2711,7 +2808,14 @@ impl eframe::App for App {
              let pages = theme::set_mode(&ctx, false);
              // The logo stands on the page itself, so it follows the page's light or dark.
              ctx.data_mut(|d| d.insert_temp(egui::Id::new("pages-light"), pages));
@@ -6010,7 +6489,7 @@ index 82ee8f5..e296bde 100644
              theme::set_mode(&ctx, pages);
          }
          if np > 0.001 {
-@@ -2764,6 +2867,20 @@ impl eframe::App for App {
+@@ -2764,6 +2868,20 @@ impl eframe::App for App {
      /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
      /// hover behaviour without touching the real mouse.
      fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -6031,7 +6510,7 @@ index 82ee8f5..e296bde 100644
          // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
          if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
              let (a, n) = v.split_once(',')?;
-@@ -2834,6 +2951,7 @@ impl eframe::App for App {
+@@ -2834,6 +2952,7 @@ impl eframe::App for App {
          let b = |v: bool| if v { "1" } else { "0" }.to_owned();
          storage.set_string("autoplay", b(self.autoplay));
          storage.set_string("recent_searches", serde_json::to_string(&self.recent_searches).unwrap_or_default());
@@ -6039,7 +6518,7 @@ index 82ee8f5..e296bde 100644
          storage.set_string("jam_name", self.jam.name.clone());
          storage.set_string("jam_server", self.jam_server.clone());
          storage.set_string("jam_user", self.jam_user.clone());
-@@ -2912,6 +3030,7 @@ impl eframe::App for App {
+@@ -2912,6 +3031,7 @@ impl eframe::App for App {
          }
          if dev_var("YTM_FONT").is_none() {
              storage.set_string("font", theme::font_choice());
@@ -6047,7 +6526,7 @@ index 82ee8f5..e296bde 100644
          }
          storage.set_string("anim_bg", b(self.anim_bg));
          storage.set_string("smooth_fps", b(self.smooth_fps));
-@@ -2940,6 +3059,7 @@ impl eframe::App for App {
+@@ -2940,6 +3060,7 @@ impl eframe::App for App {
          storage.set_string("idle_open", self.idle_open.to_string());
          storage.set_string("np_gradient", b(self.np_gradient));
          storage.set_string("hero_blur", b(self.hero_blur));
@@ -6055,7 +6534,7 @@ index 82ee8f5..e296bde 100644
          storage.set_string("swipe_nav", b(self.swipe_nav));
          storage.set_string("auto_updates", b(self.auto_updates));
          storage.set_string("swipe_invert", b(self.swipe_invert));
-@@ -2993,7 +3113,7 @@ impl eframe::App for App {
+@@ -2993,7 +3114,7 @@ impl eframe::App for App {
          }
          // A downloaded update installs only when the user restarted for it; nothing is
          // installed behind their back as the app closes.
@@ -7254,7 +7733,7 @@ index dbf5f4e..ff625e0 100644
  }
  
 diff --git a/src/ui/onboarding.rs b/src/ui/onboarding.rs
-index 3592a62..fe9fd7b 100644
+index 3592a62..0dca66f 100644
 --- a/src/ui/onboarding.rs
 +++ b/src/ui/onboarding.rs
 @@ -42,7 +42,7 @@ const PAD: f32 = 32.0;
@@ -7287,7 +7766,47 @@ index 3592a62..fe9fd7b 100644
  }
  
  fn keys(app: &App, ui: &mut Ui) -> Option<Step> {
-@@ -373,15 +376,31 @@ fn import(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) -> bool {
+@@ -257,9 +260,9 @@ fn welcome(app: &mut App, ui: &mut Ui) -> bool {
+     ui.label(RichText::new(crate::i18n::t("Choose your language")).font(theme::regular(12.5)).color(theme::text_dim()));
+     ui.add_space(8.0);
+     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+-    let w = (row.width() - 10.0) / 2.0;
++    let w = (row.width() - 20.0) / 3.0;
+     // Indonesian stands first; the number is its place in `i18n::CHOICES`.
+-    for (slot, choice) in [1u8, 0].into_iter().enumerate() {
++    for (slot, choice) in [1u8, 0, 2].into_iter().enumerate() {
+         let rect = egui::Rect::from_min_size(row.min + vec2(slot as f32 * (w + 10.0), 0.0), vec2(w, row.height()));
+         if language_tile(ui, rect, choice, app.language == choice) {
+             app.language = choice;
+@@ -283,15 +286,22 @@ fn language_tile(ui: &mut Ui, rect: egui::Rect, choice: u8, picked: bool) -> boo
+     if picked {
+         ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.5, line), egui::StrokeKind::Inside);
+     }
+-    flag(ui.painter(), egui::pos2(rect.left() + 29.0, rect.center().y), 13.0, choice == 1);
+-    ui.painter().text(egui::pos2(rect.left() + 54.0, rect.center().y), Align2::LEFT_CENTER, name, theme::semibold(14.0), theme::text());
++    flag(ui.painter(), egui::pos2(rect.left() + 20.0, rect.center().y), 11.0, choice);
++    ui.painter().text(egui::pos2(rect.left() + 37.0, rect.center().y), Align2::LEFT_CENTER, name, theme::semibold(14.0), theme::text());
+     resp.clicked()
+ }
+ 
+-/// A small round flag: red over white, or the Union Jack.
+-fn flag(p: &egui::Painter, c: egui::Pos2, r: f32, indonesia: bool) {
++/// A small round flag for a place in `i18n::CHOICES`: the Union Jack, Indonesia's or Spain's.
++fn flag(p: &egui::Painter, c: egui::Pos2, r: f32, choice: u8) {
+     let at = |turn: f32| c + r * egui::Vec2::angled(turn * std::f32::consts::TAU);
+-    if indonesia {
++    if choice == 2 {
++        p.circle_filled(c, r, Color32::from_rgb(198, 11, 30));
++        // The yellow middle half: the circle's edge between a sixth of a turn either side.
++        let band: Vec<egui::Pos2> = (0..=8).map(|i| at(-1.0 / 12.0 + i as f32 / 48.0)).chain((0..=8).map(|i| at(5.0 / 12.0 + i as f32 / 48.0))).collect();
++        p.add(egui::Shape::convex_polygon(band, Color32::from_rgb(255, 196, 0), egui::Stroke::NONE));
++        return;
++    }
++    if choice == 1 {
+         p.circle_filled(c, r, Color32::WHITE);
+         let top: Vec<egui::Pos2> = (0..=24).map(|i| at(0.5 + i as f32 / 48.0)).collect();
+         p.add(egui::Shape::convex_polygon(top, Color32::from_rgb(224, 36, 47), egui::Stroke::NONE));
+@@ -373,15 +383,31 @@ fn import(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) -> bool {
          return wide(ui, crate::i18n::t("Skip for now"), false);
      }
      // The transfer itself, in the window's width, with a way on that is always in reach.
@@ -7323,7 +7842,7 @@ index 3592a62..fe9fd7b 100644
      if widgets::pill(&mut bu, crate::i18n::t("Continue"), None, true).clicked() {
          done = true;
 diff --git a/src/ui/pages.rs b/src/ui/pages.rs
-index dc7250f..c618ccb 100644
+index dc7250f..c388fcd 100644
 --- a/src/ui/pages.rs
 +++ b/src/ui/pages.rs
 @@ -18,6 +18,43 @@ const SONGS_SEARCH: &str = "library:songs";
@@ -9618,7 +10137,21 @@ index dc7250f..c618ccb 100644
          let mut language = None;
          setting_row(ui, "Language", Some("Choose the language of the app."), |ui| {
              let current = crate::i18n::CHOICES[usize::from(app.language)].1;
-@@ -4576,66 +5671,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
+@@ -4411,8 +5506,11 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
+             toggle(ui, &mut app.icon_tint, "Colour icons to the song");
+         });
+         divider(ui);
+-        setting_row(ui, "Power saver / Disable background blur", Some("Replaces the GPU shader blur behind pages with a flat ambient tint. Much lighter on an integrated GPU: less heat, less battery, a lower fan."), |ui| {
+-            toggle(ui, &mut app.disable_blur, "Power saver / Disable background blur");
++        setting_row(ui, "Animated player background", Some("The moving, blurred cover colours behind the maximized player. Turn it off if it feels heavy on your device."), |ui| {
++            // Saved as `disable_blur`, so the switch shows its opposite.
++            let mut on = !app.disable_blur;
++            toggle(ui, &mut on, "Animated player background");
++            app.disable_blur = !on;
+         });
+         divider(ui);
+         setting_row(ui, "Font", Some("For the whole app and the lyrics. Any font installed on this PC works, e.g. one made for your language."), |ui| {
+@@ -4576,66 +5674,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
  }
  
  /// Settings › Storage: what the app saved on disk to go faster, and the way to clear it.
@@ -9685,7 +10218,7 @@ index dc7250f..c618ccb 100644
  fn settings_storage(app: &mut App, ui: &mut Ui) {
      let ctx = ui.ctx().clone();
      let storage = app.storage.clone();
-@@ -4904,7 +5939,7 @@ fn network(app: &mut App, ui: &mut Ui) {
+@@ -4904,7 +5942,7 @@ fn network(app: &mut App, ui: &mut Ui) {
              let custom = Setting::Custom(app.proxy_url.trim().to_owned());
              let saved = app.proxy_saved == custom;
              let mut save = false;
@@ -9694,7 +10227,7 @@ index dc7250f..c618ccb 100644
                  save = pill(ui, if saved { "Saved" } else { "Save" }, None, !saved).clicked() && !saved;
                  ui.add_space(8.0);
                  ui.label(RichText::new("A password in the address is kept in Windows Credential Manager.").font(theme::regular(12.5)).color(theme::text_dim()));
-@@ -4976,7 +6011,7 @@ pub(super) fn paint_app_icon(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
+@@ -4976,7 +6014,7 @@ pub(super) fn paint_app_icon(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
  /// Returns the new choice ("" for the theme's).
  fn font_picker(ui: &mut Ui) -> Option<String> {
      let current = theme::font_choice();
@@ -9703,7 +10236,7 @@ index dc7250f..c618ccb 100644
      let just_opened = btn.clicked();
      let mut picked = None;
      egui::Popup::menu(&btn).show_rim(|ui| {
-@@ -4995,7 +6030,6 @@ fn font_picker(ui: &mut Ui) -> Option<String> {
+@@ -4995,7 +6033,6 @@ fn font_picker(ui: &mut Ui) -> Option<String> {
                      ui.close();
                  }
              };
@@ -9711,7 +10244,7 @@ index dc7250f..c618ccb 100644
              for name in theme::BUNDLED_FONTS {
                  row(ui, name, name);
              }
-@@ -5226,26 +6260,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+@@ -5226,26 +6263,56 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
  }
  
  /// A settings row: title and description on the left, the control on the right.
@@ -9774,7 +10307,7 @@ index dc7250f..c618ccb 100644
  }
  
  /// A settings row that opens a section of its own: the same text as `setting_row`, but
-@@ -5255,9 +6319,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
+@@ -5255,9 +6322,10 @@ pub(super) fn open_row(ui: &mut Ui, title: &str, desc: &str) -> bool {
          return false;
      }
      let w = ui.available_width();
@@ -9788,7 +10321,7 @@ index dc7250f..c618ccb 100644
      let text_h = title_g.size().y + desc_g.size().y + 3.0;
      let (rect, resp) = ui.allocate_exact_size(vec2(w, (text_h + 26.0).max(58.0)), Sense::click());
      let resp = named(resp, title).on_hover_cursor(egui::CursorIcon::PointingHand);
-@@ -5420,3 +6485,16 @@ mod library_tests {
+@@ -5420,3 +6488,16 @@ mod library_tests {
          assert_eq!(without_type(""), "");
      }
  }
