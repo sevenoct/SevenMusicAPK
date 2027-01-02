@@ -80,6 +80,7 @@ public class MediaBridge {
             }
         });
         session.setActive(true);
+        stopWithScreen(a);
 
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
@@ -108,6 +109,46 @@ public class MediaBridge {
         } else {
             a.registerReceiver(receiver, filter);
         }
+    }
+
+    /**
+     * The player lives in native code that cannot be started twice in one process and does not
+     * stop when the activity goes (swiped off Recents): left alone it plays on with nothing to
+     * control it, and the next launch hangs on a black screen. So the process goes with the
+     * activity. Just before destroy, because NativeActivity's own onDestroy waits on the
+     * native thread and would never return.
+     */
+    private void stopWithScreen(final Activity main) {
+        main.getApplication().registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityPreDestroyed(Activity a) {
+                // Android 10 and later.
+                if (a == main && !a.isChangingConfigurations()) quit(a);
+            }
+            @Override public void onActivityStopped(Activity a) {
+                // Older phones have no call before destroy: a closing activity stops first.
+                if (Build.VERSION.SDK_INT < 29 && a == main && a.isFinishing()) quit(a);
+            }
+            @Override public void onActivityCreated(Activity a, android.os.Bundle b) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityResumed(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, android.os.Bundle b) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        });
+    }
+
+    /** Takes down the notification and the widget's play state, then ends the app. */
+    private void quit(Context context) {
+        try {
+            SevenWidget.playing(context, false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (session != null) session.release();
+            manager.cancel(NOTIFICATION_ID);
+        } catch (Throwable ignored) {
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private volatile String pasted = null;

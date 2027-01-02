@@ -809,3 +809,14 @@ Android = `target_os = "android"`: unix tapi BUKAN linux, jadi cabang `cfg(not(t
 - [x] 28 Des: perbaikan riwayat ketikan Search yang tidak pernah tercatat (search_synced sudah diisi page_loaded); sekarang dicatat di page_loaded dan saat saran dipilih. cargo check lolos, belum dites.
 - [x] 31 Des: bahasa Spanyol (src/i18n_es.rs, 3 tile di onboarding) dan "Animated player background" (pengganti Power saver, default on HANYA untuk install baru; yang update tetap pilihan tersimpan). cargo check Android lolos, belum dites di HP.
 - Belum dibawa dari PC (atas pilihan user): tema di onboarding, opsi 15 detik, riwayat di bawah search bar.
+
+## Sesi 2 Jan 2027: lirik Android disamakan dengan PC
+- [x] Penyebab: android/turnstile.rs masih stub, jadi server lirik utama (Better Lyrics dkk) tidak pernah terpakai di HP. Sekarang WebView tak terlihat lewat JNI membuka halaman challenge dan membaca token (tanpa Java baru).
+- [x] LyricsPlus + KuGou dipasang seperti PC.
+- [ ] cargo check Android lolos; verifikasi Cloudflare dan kedua sumber BELUM dites di HP. Bila gagal, log: "better lyrics: lyrics verification ..." (sumber lain tetap jalan).
+
+## Sesi 2 Jan: lagu tetap menyala setelah dihapus dari recent apps (tablet Redmi)
+- Penyebab (dari kode): proses tidak mati saat activity ditutup; winit mengabaikan onDestroy sehingga thread Rust jalan terus, NativeActivity.onDestroy menunggu (notif tak merespons), buka lagi = layar hitam/ANR.
+- [x] MediaBridge.java: lifecycle callback (onActivityPreDestroyed; <Android 10: onStop + isFinishing) mematikan proses dan notifikasi. SevenService.onTaskRemoved juga mematikan proses. Dua file Java di folder utama repo berubah; android.patch tidak.
+- [ ] Java belum dikompil (tidak ada android.jar di sandbox) dan belum dites. Job app-apk continue-on-error: cek hijau.
+- [x] 2 Jan: ikon sidebar landscape kembali ke ukuran PC (RAIL_SIZES); ukuran besar hanya tabbar potrait. Logo aplikasi baru: icon.png + icon_bg.png + build.yml.

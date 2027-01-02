@@ -2209,18 +2209,129 @@ index 0000000..47a6926
 +}
 diff --git a/src/android/turnstile.rs b/src/android/turnstile.rs
 new file mode 100644
-index 0000000..2bb3a33
+index 0000000..a35dcd9
 --- /dev/null
 +++ b/src/android/turnstile.rs
-@@ -0,0 +1,11 @@
-+//! Android stub: the Cloudflare turnstile needs a WebView, which arrives in stage 3.
+@@ -0,0 +1,122 @@
++//! Cloudflare Turnstile on Android, for the Better Lyrics API: the API's own challenge page
++//! runs in a WebView that is never shown, and its widget reports the token, as on the PC.
++//! If Cloudflare wants a tap, the check gives up and the other lyrics sources carry on.
++//! Nothing here solves or forges the challenge.
 +
 +use std::path::PathBuf;
++use std::sync::mpsc::channel;
++use std::time::{Duration, Instant};
++
++use jni::JNIEnv;
++use jni::objects::{GlobalRef, JObject, JString, JValue};
 +
 +pub const FLAG: &str = "--turnstile";
++const CHALLENGE: &str = "https://lyrics.api.dacubeking.com/challenge";
++const GIVE_UP_AFTER: Duration = Duration::from_secs(25);
 +
++/// Run over and over: listens for the widget's message, and also asks it directly.
++const WATCH: &str = r#"
++(function () {
++  if (location.hostname !== 'lyrics.api.dacubeking.com') return;
++  if (!window.__seven) {
++    window.__seven = true;
++    window.addEventListener('message', function (e) {
++      var d = e.data;
++      if (!d || typeof d.type !== 'string') return;
++      if (d.type === 'turnstile-token' && d.token) document.title = 'token ' + d.token;
++      if (d.type === 'turnstile-error' || d.type === 'turnstile-timeout') document.title = 'failed ' + d.type;
++    });
++  }
++  try { var t = window.turnstile && window.turnstile.getResponse(); if (t) document.title = 'token ' + t; } catch (e) {}
++})();
++"#;
++
++/// Run `f` with a JNI environment for the current thread.
++fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T, String> {
++    let (vm, _) = crate::layout::raw();
++    if vm == 0 {
++        return Err("the activity is not ready".to_owned());
++    }
++    // SAFETY: the pointer comes from the running activity and stays valid for the process.
++    let vm = unsafe { jni::JavaVM::from_raw(vm as *mut jni::sys::JavaVM) }.map_err(|e| e.to_string())?;
++    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
++    match f(&mut env) {
++        Ok(v) => Ok(v),
++        Err(e) => {
++            let _ = env.exception_clear();
++            Err(e.to_string())
++        }
++    }
++}
++
++/// Run `f` on the Java main thread, where a WebView must be used, and wait for its answer.
++fn on_main<T: Send + 'static>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T> + Send + 'static) -> anyhow::Result<T> {
++    let app = crate::layout::app().ok_or_else(|| anyhow::anyhow!("the activity is not ready"))?;
++    let (tx, rx) = channel();
++    app.run_on_java_main_thread(Box::new(move || {
++        let _ = tx.send(with_env(f));
++    }));
++    rx.recv_timeout(Duration::from_secs(10))?.map_err(|e| anyhow::anyhow!("{e}"))
++}
++
++fn title(view: &GlobalRef) -> anyhow::Result<String> {
++    let view = view.clone();
++    on_main(move |env| {
++        let got = env.call_method(&view, "getTitle", "()Ljava/lang/String;", &[])?.l()?;
++        if got.is_null() {
++            return Ok(String::new());
++        }
++        let text: String = env.get_string(&JString::from(got))?.into();
++        Ok(text)
++    })
++}
++
++fn run_script(view: &GlobalRef, script: String) -> anyhow::Result<()> {
++    let view = view.clone();
++    on_main(move |env| {
++        let script = env.new_string(script)?;
++        env.call_method(&view, "evaluateJavascript", "(Ljava/lang/String;Landroid/webkit/ValueCallback;)V", &[JValue::Object(&script), JValue::Object(&JObject::null())])?;
++        Ok(())
++    })
++}
++
++fn build(env: &mut JNIEnv) -> jni::errors::Result<GlobalRef> {
++    let (_, activity) = crate::layout::raw();
++    // SAFETY: the activity pointer stays valid for the process.
++    let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
++    let webview = env.new_object("android/webkit/WebView", "(Landroid/content/Context;)V", &[JValue::Object(&activity)])?;
++    let settings = env.call_method(&webview, "getSettings", "()Landroid/webkit/WebSettings;", &[])?.l()?;
++    env.call_method(&settings, "setJavaScriptEnabled", "(Z)V", &[JValue::Bool(1)])?;
++    env.call_method(&settings, "setDomStorageEnabled", "(Z)V", &[JValue::Bool(1)])?;
++    let cookies = env.call_static_method("android/webkit/CookieManager", "getInstance", "()Landroid/webkit/CookieManager;", &[])?.l()?;
++    env.call_method(&cookies, "setAcceptThirdPartyCookies", "(Landroid/webkit/WebView;Z)V", &[JValue::Object(&webview), JValue::Bool(1)])?;
++    // Never shown, but the widget wants a page with a size.
++    env.call_method(&webview, "layout", "(IIII)V", &[JValue::Int(0), JValue::Int(0), JValue::Int(720), JValue::Int(480)])?;
++    let url = env.new_string(CHALLENGE)?;
++    env.call_method(&webview, "loadUrl", "(Ljava/lang/String;)V", &[JValue::Object(&url)])?;
++    env.new_global_ref(&webview)
++}
++
++fn watch(view: &GlobalRef) -> anyhow::Result<String> {
++    let started = Instant::now();
++    loop {
++        std::thread::sleep(Duration::from_millis(200));
++        run_script(view, WATCH.to_owned())?;
++        let now = title(view)?;
++        if let Some(token) = now.strip_prefix("token ") {
++            return Ok(token.to_owned());
++        }
++        anyhow::ensure!(!now.starts_with("failed "), "lyrics verification {now}");
++        anyhow::ensure!(started.elapsed() < GIVE_UP_AFTER, "timed out waiting for lyrics verification");
++    }
++}
++
++/// Run the challenge; returns the Turnstile token. Blocks: call it off the main thread.
 +pub fn obtain(_profile_dir: PathBuf) -> anyhow::Result<String> {
-+    anyhow::bail!("the Cloudflare check is not available on Android yet")
++    let view = on_main(build)?;
++    let result = watch(&view);
++    let _ = on_main(move |env| env.call_method(&view, "destroy", "()V", &[]).map(|_| ()));
++    result
 +}
 +
 +pub fn child_main(_profile_dir: PathBuf) {}
@@ -4600,6 +4711,260 @@ index 2af95ce..2c095c0 100644
  /// Drops the song at this place in the list.
  pub fn remove_track(id: &str, index: usize) {
      let mut s = store();
+diff --git a/src/lyrics.rs b/src/lyrics.rs
+index b50c5a4..0fb8163 100644
+--- a/src/lyrics.rs
++++ b/src/lyrics.rs
+@@ -20,6 +20,9 @@ use serde_json::Value;
+ const API: &str = "https://lyrics.api.dacubeking.com/";
+ const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
+ const LRCRED_API: &str = "https://lrc.red/";
++/// LyricsPlus (the YouLy+ backend), with a mirror for when the first is down.
++const LYRICSPLUS_APIS: [&str; 2] = ["https://lyricsplus.prjktla.workers.dev/v2/lyrics/get", "https://lyricsplus.binimum.org/v2/lyrics/get"];
++const KUGOU_API: &str = "https://lyrics.kugou.com/";
+ const GENIUS_SEARCH: &str = "https://genius.com/api/search/multi";
+ // A non-browser UA avoids claiming browser TLS/client-hint fingerprints.
+ const GENIUS_UA: &str = "BitChord";
+@@ -34,6 +37,7 @@ pub enum Provider {
+     BLyricsRich,
+     UnisonRich,
+     BinimumRich,
++    LyricsPlusRich,
+     UnisonWord,
+     PortatoRich,
+     MusixmatchRich,
+@@ -41,10 +45,12 @@ pub enum Provider {
+     BLyricsSynced,
+     UnisonSynced,
+     BinimumSynced,
++    LyricsPlusSynced,
+     LrclibSynced,
+     LegatoSynced,
+     MusixmatchSynced,
+     LrcredSynced,
++    KugouSynced,
+     UnisonPlain,
+     LrclibPlain,
+     GeniusPlain,
+@@ -60,10 +66,11 @@ pub enum SyncKind {
+ }
+ 
+ impl Provider {
+-    pub const ALL: [Provider; 17] = [
++    pub const ALL: [Provider; 20] = [
+         Provider::BLyricsRich,
+         Provider::UnisonRich,
+         Provider::BinimumRich,
++        Provider::LyricsPlusRich,
+         Provider::UnisonWord,
+         Provider::PortatoRich,
+         Provider::MusixmatchRich,
+@@ -71,10 +78,12 @@ impl Provider {
+         Provider::BLyricsSynced,
+         Provider::UnisonSynced,
+         Provider::BinimumSynced,
++        Provider::LyricsPlusSynced,
+         Provider::LrclibSynced,
+         Provider::LegatoSynced,
+         Provider::MusixmatchSynced,
+         Provider::LrcredSynced,
++        Provider::KugouSynced,
+         Provider::UnisonPlain,
+         Provider::LrclibPlain,
+         Provider::GeniusPlain,
+@@ -100,6 +109,9 @@ impl Provider {
+             Provider::UnisonPlain => "unison-plain",
+             Provider::LrclibPlain => "lrclib-plain",
+             Provider::GeniusPlain => "genius-plain",
++            Provider::LyricsPlusRich => "lyricsplus-richsynced",
++            Provider::LyricsPlusSynced => "lyricsplus-synced",
++            Provider::KugouSynced => "kugou-synced",
+         }
+     }
+ 
+@@ -118,20 +130,24 @@ impl Provider {
+             Provider::LrcredRich | Provider::LrcredSynced => "lrc.red",
+             Provider::LegatoSynced => "Better Lyrics Legato",
+             Provider::GeniusPlain => "Genius",
++            Provider::LyricsPlusRich | Provider::LyricsPlusSynced => "LyricsPlus",
++            Provider::KugouSynced => "KuGou",
+         }
+     }
+ 
+     pub fn sync(self) -> SyncKind {
+         match self {
+             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
+-            Provider::UnisonWord | Provider::PortatoRich | Provider::MusixmatchRich | Provider::LrcredRich => SyncKind::Word,
++            Provider::LyricsPlusRich | Provider::UnisonWord | Provider::PortatoRich | Provider::MusixmatchRich | Provider::LrcredRich => SyncKind::Word,
+             Provider::BLyricsSynced
+             | Provider::UnisonSynced
+             | Provider::BinimumSynced
+             | Provider::LrclibSynced
+             | Provider::LegatoSynced
+             | Provider::MusixmatchSynced
+-            | Provider::LrcredSynced => SyncKind::Line,
++            | Provider::LrcredSynced
++            | Provider::LyricsPlusSynced
++            | Provider::KugouSynced => SyncKind::Line,
+             Provider::UnisonPlain | Provider::LrclibPlain | Provider::GeniusPlain => SyncKind::Unsynced,
+         }
+     }
+@@ -332,7 +348,19 @@ impl Client {
+         let genius = async {
+             if genius_enabled && ticket.is_current() { self.fetch_genius(q).await } else { Ok(Vec::new()) }
+         };
+-        let (set, genius_ok) = gather_lyrics(self.fetch_stream(q), self.fetch_unison(q), self.fetch_lrcred(q), genius, partial).await;
++        // The direct sources share one place in the race.
++        let direct = async {
++            let (lrcred, plus, kugou) = tokio::join!(self.fetch_lrcred(q), self.fetch_lyricsplus(q), self.fetch_kugou(q));
++            let mut found = Vec::new();
++            for (name, result) in [("lrc.red", lrcred), ("lyricsplus", plus), ("kugou", kugou)] {
++                match result {
++                    Ok(more) => found.extend(more),
++                    Err(e) => log::info!("{name}: {e:#}"),
++                }
++            }
++            anyhow::Ok(found)
++        };
++        let (set, genius_ok) = gather_lyrics(self.fetch_stream(q), self.fetch_unison(q), direct, genius, partial).await;
+         if genius_ok {
+             ticket.cache_final(genius_enabled, &set);
+         }
+@@ -382,6 +410,80 @@ impl Client {
+         Ok(from_unison(&v["data"], q.duration.unwrap_or(0) as i32 * 1000))
+     }
+ 
++    /// LyricsPlus, matched by name and length: word timed where its sources have it.
++    async fn fetch_lyricsplus(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
++        if q.song.trim().is_empty() || q.artist.trim().is_empty() {
++            return Ok(vec![]);
++        }
++        let mut params = vec![("title", q.song.to_owned()), ("artist", q.artist.to_owned()), ("source", "apple,lyricsplus,musixmatch,spotify,musixmatch-word".to_owned())];
++        if let Some(d) = q.duration.filter(|d| *d > 0) {
++            params.push(("duration", d.to_string()));
++        }
++        if let Some(a) = q.album {
++            params.push(("album", a.to_owned()));
++        }
++        let mut failed = None;
++        for api in LYRICSPLUS_APIS {
++            let sent = self.http.get(api).query(&params).timeout(Duration::from_secs(8)).send().await;
++            match sent {
++                Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return Ok(vec![]),
++                Ok(r) => match r.error_for_status() {
++                    Ok(r) => return Ok(from_lyricsplus(&r.json().await?, q.duration.unwrap_or(0) as i32 * 1000)),
++                    Err(e) => failed = Some(e),
++                },
++                Err(e) => failed = Some(e),
++            }
++        }
++        Err(failed.map_or_else(|| anyhow::anyhow!("no server"), |e| e.without_url().into()))
++    }
++
++    /// KuGou's line-timed lyrics. Only with a known length, which picks the recording.
++    async fn fetch_kugou(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
++        let Some(secs) = q.duration.filter(|d| *d > 0) else { return Ok(vec![]) };
++        if q.song.trim().is_empty() || q.artist.trim().is_empty() {
++            return Ok(vec![]);
++        }
++        let ms = i64::from(secs) * 1000;
++        let found: Value = self
++            .http
++            .get(format!("{KUGOU_API}search"))
++            .query(&[("ver", "1"), ("man", "yes"), ("client", "pc")])
++            .query(&[("keyword", format!("{} - {}", q.artist, q.song)), ("duration", ms.to_string())])
++            .timeout(Duration::from_secs(8))
++            .send()
++            .await?
++            .error_for_status()?
++            .json()
++            .await?;
++        let title = fold_title(q.song);
++        // The same title and within eight seconds, or it is some other song.
++        let hit = found["candidates"].as_array().and_then(|all| {
++            all.iter().find(|c| {
++                let name = fold_title(c["song"].as_str().unwrap_or_default());
++                let near = c["duration"].as_i64().is_some_and(|d| (d - ms).abs() <= 8_000);
++                near && !name.is_empty() && (name == title || name.contains(&title) || title.contains(&name))
++            })
++        });
++        let Some(hit) = hit else { return Ok(vec![]) };
++        let id = hit["id"].as_str().unwrap_or_default();
++        let key = hit["accesskey"].as_str().unwrap_or_default();
++        let file: Value = self
++            .http
++            .get(format!("{KUGOU_API}download"))
++            .query(&[("ver", "1"), ("client", "pc"), ("fmt", "lrc"), ("charset", "utf8"), ("id", id), ("accesskey", key)])
++            .timeout(Duration::from_secs(8))
++            .send()
++            .await?
++            .error_for_status()?
++            .json()
++            .await?;
++        use base64::Engine;
++        let bytes = base64::engine::general_purpose::STANDARD.decode(file["content"].as_str().unwrap_or_default())?;
++        let text = String::from_utf8_lossy(&bytes);
++        let lines = parse_lrc(text.trim_start_matches('\u{feff}'), ms as i32);
++        Ok(Lyrics::new(Provider::KugouSynced, lines, None, vec![]).into_iter().collect())
++    }
++
+     /// lrc.red: find the track in its catalogue, then fetch its TTML (word or line timed).
+     async fn fetch_lrcred(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
+         if q.song.trim().is_empty() {
+@@ -708,6 +810,35 @@ fn from_unison(data: &Value, dur_ms: i32) -> Vec<Lyrics> {
+     lyrics.into_iter().collect()
+ }
+ 
++/// LyricsPlus's answer: lines with a start and length in milliseconds, and for `Word` ones
++/// the timed pieces of each. Timing that runs past the song means another recording.
++fn from_lyricsplus(v: &Value, dur_ms: i32) -> Vec<Lyrics> {
++    let word = v["type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("word"));
++    let ms = |x: &Value| x.as_f64().map(|n| n as i32);
++    let mut lines = Vec::new();
++    for l in v["lyrics"].as_array().map(Vec::as_slice).unwrap_or_default() {
++        let (Some(start), Some(text)) = (ms(&l["time"]), l["text"].as_str()) else { continue };
++        let parts: Vec<Part> = l["syllabus"]
++            .as_array()
++            .filter(|_| word)
++            .map(Vec::as_slice)
++            .unwrap_or_default()
++            .iter()
++            .filter_map(|s| Some(Part { start: ms(&s["time"])?, dur: ms(&s["duration"])?, text: s["text"].as_str()?.to_owned(), bg: s["isBackground"].as_bool() == Some(true) }))
++            .collect();
++        let agent = l["element"]["singer"].as_str().map(str::to_owned);
++        lines.push(Line { start, dur: ms(&l["duration"]).unwrap_or(0), text: text.trim().to_owned(), parts, agent, ..Default::default() });
++    }
++    if lines.is_empty() || (dur_ms > 0 && lines.iter().any(|l| l.start > dur_ms + 10_000)) {
++        return vec![];
++    }
++    let timed = lines.iter().any(|l| !l.parts.is_empty());
++    let provider = if timed { Provider::LyricsPlusRich } else { Provider::LyricsPlusSynced };
++    let writers = v["metadata"]["songWriters"].as_array().map(|w| w.iter().filter_map(|n| n.as_str().map(str::to_owned)).collect()).unwrap_or_default();
++    let language = v["metadata"]["language"].as_str().map(str::to_owned);
++    Lyrics::new(provider, insert_instrumentals(lines, dur_ms), language, writers).into_iter().collect()
++}
++
+ /// The lrc.red search hit closest to the track: same title (a remaster or live
+ /// suffix aside), a matching artist, and within twenty seconds of the known length.
+ fn best_lrcred_hit<'a>(hits: &'a [Value], q: &Query<'_>) -> Option<&'a Value> {
+@@ -2492,4 +2623,17 @@ mod tests {
+         assert!(bl.lines.iter().any(|l| l.timed_roman.len() > 3));
+         assert_eq!(bl.songwriters, vec!["野田洋次郎"]);
+     }
++
++    #[test]
++    fn lyricsplus_word_and_line_answers() {
++        let v = serde_json::json!({"type": "Word", "lyrics": [{"time": 1000, "duration": 900, "text": "When you", "syllabus": [
++            {"time": 1000, "duration": 400, "text": "When "}, {"time": 1400, "duration": 500, "text": "you"}]}]});
++        let found = from_lyricsplus(&v, 60_000);
++        assert_eq!(found[0].provider, Provider::LyricsPlusRich);
++        assert_eq!(found[0].sync, Sync::Word);
++        let line = serde_json::json!({"type": "Line", "lyrics": [{"time": 1000, "duration": 900, "text": "a"}]});
++        assert_eq!(from_lyricsplus(&line, 60_000)[0].provider, Provider::LyricsPlusSynced);
++        // Timed past the end: some other recording.
++        assert!(from_lyricsplus(&line, 0).len() == 1 && from_lyricsplus(&serde_json::json!({"lyrics": [{"time": 90_000, "text": "a"}]}), 60_000).is_empty());
++    }
+ }
 diff --git a/src/main.rs b/src/main.rs
 index aaa0537..4bf1ed8 100644
 --- a/src/main.rs
@@ -10830,7 +11195,7 @@ index 3b3cac7..5d86587 100644
      // Frames only while it fades in or out; in between it just waits.
      if (0.25..4.1).contains(&age) {
 diff --git a/src/ui/tabbar.rs b/src/ui/tabbar.rs
-index 0af8bdc..db48f19 100644
+index 0af8bdc..2ef1551 100644
 --- a/src/ui/tabbar.rs
 +++ b/src/ui/tabbar.rs
 @@ -25,8 +25,8 @@ use crate::theme;
@@ -10900,7 +11265,7 @@ index 0af8bdc..db48f19 100644
  struct Tab {
      name: &'static str,
      off: &'static [u8],
-@@ -55,10 +104,12 @@ struct Tab {
+@@ -55,20 +104,25 @@ struct Tab {
  }
  
  const TABS: [Tab; 4] = [
@@ -10916,8 +11281,11 @@ index 0af8bdc..db48f19 100644
 +    Tab { name: "Settings", off: glyphs::SETTINGS, on: glyphs::SETTINGS_FILLED, size: 23.0 },
  ];
  
++const RAIL_SIZES: [f32; 4] = [22.0, 22.0, 24.0, 16.5];
++
  /// The tab the page on screen belongs to. A page no tab owns (an album, an artist)
-@@ -67,8 +118,9 @@ pub fn lit_tab(page: &Page) -> Option<usize> {
+ /// lights none, and the pill fades out where it was.
+ pub fn lit_tab(page: &Page) -> Option<usize> {
      match page {
          Page::Home => Some(0),
          Page::Search(_) => Some(1),
@@ -10929,7 +11297,7 @@ index 0af8bdc..db48f19 100644
          Page::Settings => Some(3),
          _ => None,
      }
-@@ -128,8 +180,8 @@ fn open(app: &mut App, i: usize) {
+@@ -128,8 +182,8 @@ fn open(app: &mut App, i: usize) {
      let page = match i {
          0 => Page::Home,
          1 => {
@@ -10940,7 +11308,7 @@ index 0af8bdc..db48f19 100644
              if matches!(app.page, Page::Search(_)) {
                  return;
              }
-@@ -160,6 +212,334 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
+@@ -160,6 +214,334 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
      update_note(app, ctx, screen);
  }
  
@@ -11275,7 +11643,7 @@ index 0af8bdc..db48f19 100644
  /// The mark, flat at the window's bottom left beside the player; a tap opens Settings at its About Seven card.
  fn logo(app: &mut App, ctx: &egui::Context, screen: Rect) {
      // Raised a little: the update note stands under it.
-@@ -232,7 +612,7 @@ fn update_note(app: &mut App, ctx: &egui::Context, screen: Rect) {
+@@ -232,7 +614,7 @@ fn update_note(app: &mut App, ctx: &egui::Context, screen: Rect) {
          }
          State::Ready { .. } => {
              clear(ctx);
@@ -11284,7 +11652,7 @@ index 0af8bdc..db48f19 100644
          }
          State::Available { .. } => {
              clear(ctx);
-@@ -347,7 +727,7 @@ fn cards(app: &mut App, ctx: &egui::Context, bar_at: egui::Pos2) {
+@@ -347,7 +729,7 @@ fn cards(app: &mut App, ctx: &egui::Context, bar_at: egui::Pos2) {
                  ui.add_space(6.0);
              }
              if let Some(v) = &ready
@@ -11293,7 +11661,7 @@ index 0af8bdc..db48f19 100644
              {
                  restart = true;
              }
-@@ -366,7 +746,7 @@ pub fn library_chips(app: &mut App, ui: &mut Ui) {
+@@ -366,7 +748,7 @@ pub fn library_chips(app: &mut App, ui: &mut Ui) {
          ("Songs", Page::Library(LibTab::History)),
          ("Albums", Page::Library(LibTab::Albums)),
          ("Artists", Page::Library(LibTab::Artists)),
@@ -11302,7 +11670,7 @@ index 0af8bdc..db48f19 100644
          ("Local", Page::Local),
          ("Uploads", Page::Library(LibTab::Uploads)),
          ("New", Page::New),
-@@ -530,6 +910,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
+@@ -530,6 +912,18 @@ fn carry_row(ctx: &egui::Context, group: u8, key: &str, i: usize, len: usize, to
      (Rect::from_min_size(pos2(cell.left(), top + rel), cell.size()), lift)
  }
  
@@ -11321,7 +11689,7 @@ index 0af8bdc..db48f19 100644
  /// A soft shadow under a row that is picked up.
  fn lift_shadow(ui: &Ui, cover: Rect, radius: f32, lift: f32) {
      if lift > 0.0 {
-@@ -567,25 +959,27 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -567,25 +961,27 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let tab_at = |y: f32| ((y - oy - PAD) / SLOT).floor().clamp(0.0, 3.0) as usize;
      let pointer = ui.input(|i| i.pointer.latest_pos());
      let pressed = resp.is_pointer_button_down_on();
@@ -11356,7 +11724,18 @@ index 0af8bdc..db48f19 100644
      let (start_secs, end_secs) = if down { (back_secs, front_secs) } else { (front_secs, back_secs) };
      let start = glide(&ctx, "tab-bar-start", target, start_secs);
      let end = glide(&ctx, "tab-bar-end", target, end_secs);
-@@ -636,8 +1030,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -626,7 +1022,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+         let on = held.or(lit) == Some(i);
+         let lit_amount = theme::anim_bool(&ctx, ("tab-bar-lit", i), on, 0.2);
+         let squish = theme::anim_bool(&ctx, ("tab-bar-squish", i), held == Some(i), 0.1);
+-        let size = tab.size * (1.0 - 0.15 * squish);
++        // The sidebar (landscape) keeps the PC app's sizes; the larger ones are for the
++        // portrait tab bar.
++        let size = RAIL_SIZES[i] * (1.0 - 0.15 * squish);
+         let centre = pos2(rect.center().x, oy + PAD + (i as f32 + 0.5) * SLOT);
+         glyphs::draw(ui, centre, size, tab.off, theme::with_alpha(ink, 0.7 * (1.0 - lit_amount)));
+         glyphs::draw(ui, centre, size, tab.on, theme::with_alpha(ink, lit_amount));
+@@ -636,8 +1034,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
          let _ = resp.clone().on_hover_text(crate::i18n::t(TABS[tab_at(p.y)].name));
      }
      // A tap opens the tab under it; a drag opens the one it is let go on.
@@ -11367,7 +11746,7 @@ index 0af8bdc..db48f19 100644
              let tab = tab_at(p.y);
              if tab == 3 {
                  // Settings always opens at its home, at its top, wherever it was left.
-@@ -664,6 +1059,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -664,6 +1063,8 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
      let mut play_song: Option<crate::model::Track> = None;
      let mut pin_open: Option<crate::model::Target> = None;
      let mut open_target: Option<Page> = None;
@@ -11376,7 +11755,7 @@ index 0af8bdc..db48f19 100644
      // A row picked up to be moved, and a move that was just let go.
      let carry_id = egui::Id::new("rail-carry");
      let mut carry: Option<Carry> = ctx.data(|d| d.get_temp::<Option<Carry>>(carry_id)).flatten();
-@@ -715,7 +1112,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -715,7 +1116,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  // pinned song, a playlist): any row can be carried past any other.
                  let top = ui.cursor().top();
                  for (i, row) in items.iter().enumerate() {
@@ -11387,7 +11766,7 @@ index 0af8bdc..db48f19 100644
                      if !ui.is_rect_visible(cell) {
                          continue;
                      }
-@@ -766,6 +1165,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -766,6 +1169,14 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                              }
                              ui.close();
                          }
@@ -11402,7 +11781,7 @@ index 0af8bdc..db48f19 100644
                      });
                      if resp.clicked() {
                          match &row.kind {
-@@ -777,6 +1184,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
+@@ -777,6 +1188,9 @@ fn bar(app: &mut App, ui: &mut Ui, room: f32) {
                  }
              });
      });

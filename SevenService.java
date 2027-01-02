@@ -133,6 +133,8 @@ public class SevenService extends Service {
         stopForeground(Service.STOP_FOREGROUND_REMOVE);
         live = null;
         stopSelf();
+        // Swiped off Recents: the music stops with the app (see MediaBridge.stopWithScreen).
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     @Override

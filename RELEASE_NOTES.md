@@ -1,3 +1,7 @@
+## More lyrics, more of them animated
+
+- Android now reaches the same lyrics sources as the PC app, plus LyricsPlus (word by word when it has it) and KuGou.
+
 ## Animated gradient in the player
 
 - You can now turn on the animated gradient in the player: Settings > Appearance > Animated player background. New installs have it on already. Turn it off if your phone gets warm or slow.
@@ -25,4 +29,5 @@
 
 ## New defaults
 
-- SF Pro Display and the dark theme are the defaults.
+- SF Pro Display and the dark theme are the default.
+
